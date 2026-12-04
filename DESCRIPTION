@@ -1,0 +1,35 @@
+Package: TopoBPA
+Title: Topology-Informed Bayesian Pathway Activity Inference
+Version: 0.0.0.9000
+Authors@R: person("Xu", "Guo", email = "20011009gx@gmail.com",
+    role = c("aut", "cre"))
+Description: Infers relative single-cell pathway transcriptional activity
+    from raw counts using hierarchical negative-binomial factor models.
+    Pathway topology supplies PageRank weights for a generalized Bayesian
+    update, with an ordinary Bayesian model available for comparison.
+    Provides graph preparation, gene identifier mapping, optional batch
+    effects, posterior activity summaries, and sampling diagnostics.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends: R (>= 4.1.0)
+Imports:
+    graphics,
+    igraph,
+    KEGGREST,
+    Matrix,
+    methods,
+    stats,
+    tools,
+    utils,
+    xml2
+Suggests:
+    AnnotationDbi,
+    cmdstanr (>= 0.8.0),
+    graph,
+    graphite,
+    org.Hs.eg.db,
+    posterior,
+    testthat (>= 3.0.0)
+Additional_repositories: https://mc-stan.org/r-packages/
+Config/testthat/edition: 3
+Roxygen: list(markdown = TRUE)

@@ -1,0 +1,115 @@
+# Main tests replace the expensive fit call and forbid optional result helpers.
+main_fit_fixture <- function(counts, version) {
+  cells <- colnames(counts)
+  values <- seq_along(cells) / 10
+  activity <- data.frame(cell_id = cells, version = version,
+    u_mean = values + 0.05, u_median = values,
+    u_lower = values - 0.1, u_upper = values + 0.1,
+    Z_mean = exp(values + 0.1), Z_median = exp(values),
+    Z_lower = exp(values - 0.1), Z_upper = exp(values + 0.1),
+    rhat_u = 1.001, ess_bulk_u = 800, stringsAsFactors = FALSE)
+  weights <- data.frame(gene = c("A", "B"), weight_weighted = c(0.8, 1.2),
+                        weight_unweighted = 1, stringsAsFactors = FALSE)
+  diagnostic <- data.frame(version = version, divergences = 0,
+    max_treedepth_hits = 0, min_ebfmi = 0.5, max_rhat = 1.001,
+    min_ess_bulk = 800, stringsAsFactors = FALSE)
+  structure(list(activity = activity, gene_weights = weights,
+    gene_parameters = data.frame(gene = c("A", "B"), version = version),
+    diagnostics = diagnostic,
+    settings = list(gene_count = 2L, cell_count = ncol(counts),
+                    anchor_gene = "A", version = version),
+    output_dir = tempdir()), class = "topobpa_fit")
+}
+
+mock_main_fit <- function(.env = parent.frame()) {
+  calls <- new.env(parent = emptyenv())
+  calls$values <- list()
+  testthat::local_mocked_bindings(
+    fit_pathway_activity = function(pathway_graph, counts, version, ...) {
+      args <- list(...)
+      calls$values[[length(calls$values) + 1L]] <- c(
+        list(pathway_graph = pathway_graph, counts = counts, version = version), args)
+      main_fit_fixture(counts, version)
+    },
+    activity_scores = function(...) stop("The main workflow must not call optional results.R helpers."),
+    pathway_weights = function(...) stop("The main workflow must not call optional results.R helpers."),
+    fit_diagnostics = function(...) stop("The main workflow must not call optional results.R helpers."),
+    .package = "TopoBPA", .env = .env)
+  calls
+}
+
+test_that("main routes a mixed KEGG list by original object type", {
+  x <- preparation_fixture()
+  calls <- mock_main_fit()
+  out <- tempfile("topobpa-main-")
+  result <- TopoBPA(x$counts, list(network = x$graph, genes = c("A", "B")),
+                   iter_sampling = 73L, iter_warmup = 41L, chains = 2L,
+                   output_dir = out, min_cells_expressed = 2L)
+  expect_s3_class(result, "topobpa_collection")
+  expect_length(calls$values, 2L)
+  expect_identical(vapply(calls$values, `[[`, character(1L), "version"),
+                   c("weighted", "unweighted"))
+  expect_s3_class(calls$values[[1L]]$pathway_graph, "igraph")
+  expect_type(calls$values[[2L]]$pathway_graph, "character")
+  expect_equal(calls$values[[1L]]$iter_sampling, 73L)
+  expect_equal(calls$values[[2L]]$iter_warmup, 41L)
+  expect_equal(calls$values[[1L]]$chains, 2L)
+  expect_identical(dim(result$activity), c(2L, ncol(x$counts)))
+  expect_identical(rownames(result$activity), c("network", "genes"))
+  expect_identical(colnames(result$activity), colnames(x$counts))
+  expect_true(all(result$activity > 0))
+  expect_equal(unname(result$activity["network", ]),
+               main_fit_fixture(x$counts, "weighted")$activity$Z_median)
+  expect_true("pathway_id" %in% names(result$activity_summary))
+  expect_setequal(result$activity_summary$pathway_id, c("network", "genes"))
+  expect_identical(names(result$pathways), c("network", "genes"))
+})
+
+test_that("a single graph and single gene set each select one model", {
+  x <- preparation_fixture()
+  calls <- mock_main_fit()
+  a <- TopoBPA(x$counts, x$graph, iter_sampling = 20L,
+               output_dir = tempfile("topobpa-graph-"))
+  b <- TopoBPA(x$counts, c("A", "B"), iter_sampling = 20L,
+               output_dir = tempfile("topobpa-genes-"))
+  expect_identical(calls$values[[1L]]$version, "weighted")
+  expect_identical(calls$values[[2L]]$version, "unweighted")
+  expect_identical(nrow(a$activity), 1L)
+  expect_identical(nrow(b$activity), 1L)
+  expect_identical(colnames(a$activity), colnames(x$counts))
+})
+
+test_that("main rejects unsupported types and manual model overrides", {
+  x <- preparation_fixture()
+  calls <- mock_main_fit()
+  expect_error(TopoBPA(x$counts, 1:3, output_dir = tempfile()))
+  expect_error(TopoBPA(x$counts, list(p = x$graph, p = c("A", "B")),
+                        output_dir = tempfile()))
+  expect_error(TopoBPA(x$counts, c("A", "B"), version = "weighted",
+                        output_dir = tempfile()))
+  expect_length(calls$values, 0L)
+})
+
+test_that("sampling settings are validated before any fitting", {
+  x <- preparation_fixture()
+  calls <- mock_main_fit()
+  for (n in list(0, -1, 1.5, NA_real_)) {
+    expect_error(TopoBPA(x$counts, c("A", "B"), iter_sampling = n,
+                          output_dir = tempfile()))
+  }
+  expect_error(TopoBPA(x$counts, c("A", "B"), iter_warmup = -1,
+                        output_dir = tempfile()))
+  expect_error(TopoBPA(x$counts, c("A", "B"), chains = 0,
+                        output_dir = tempfile()))
+  expect_length(calls$values, 0L)
+})
+
+test_that("pathway-specific anchors stay associated with pathway IDs", {
+  x <- preparation_fixture()
+  calls <- mock_main_fit()
+  TopoBPA(x$counts, list(network = x$graph, genes = c("A", "B")),
+          anchor_gene = c(genes = "B", network = "A"),
+          output_dir = tempfile("topobpa-anchor-"))
+  expect_identical(unname(calls$values[[1L]]$anchor_gene), "A")
+  expect_identical(unname(calls$values[[2L]]$anchor_gene), "B")
+})

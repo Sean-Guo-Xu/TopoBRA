@@ -1,0 +1,18 @@
+# TopoBPA 0.0.0.9000
+
+* Omit zero-row batch initial values when there is only one batch, avoiding dimension loss in CmdStan JSON initialization; retain matrix initialization for multiple batches.
+* Correct S3 method documentation, the NEWS version heading, and the optional posterior dependency declaration for package checks.
+* Initialize the package and public graph, preparation, fitting, and result APIs.
+* Include ordinary and PageRank-weighted NB2 Stan models.
+* Add reusable prepared-data and fitted-result S3 classes.
+* Compile installed model sources in a writable cache.
+* Include input/result tests, reference documentation, and an RDS command-line example.
+* Download KEGG pathways as a named list of igraph gene networks or gene-name vectors, with incremental RDS caching.
+* Preserve KGML relation annotations and distinguish missing networks from download errors.
+* Use CmdStanR exclusively for model compilation and sampling; remove the custom native backend.
+* Separate data preparation, model fitting, posterior activity recovery, and the main function into four R scripts.
+* Add TopoBPA() to automatically select weighted models for igraph pathways and ordinary models for gene vectors, including mixed KEGG lists.
+* Return a pathway-by-cell activity matrix and long posterior summaries from the main function.
+* Keep results.R as an optional, manually called result-processing module; the main workflow does not invoke its accessors.
+* Prefer Graphite's bulk KEGG networks and original user caches, with explicit provider selection and KEGG REST supplementation for missing requested IDs.
+* Record provider, archive path, source timestamp and catalog coverage without treating a missing Graphite entry as a gene-only KEGG pathway.

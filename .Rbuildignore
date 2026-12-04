@@ -1,0 +1,7 @@
+^TopoBPA\\.Rproj$
+^\\.Rproj\\.user$
+^\\.gitignore$
+^dev$
+^output$
+^.*\\.(tar\\.gz|zip)$
+^.*\\.Rcheck$

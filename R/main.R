@@ -1,0 +1,197 @@
+#' Infer pathway activities with automatic model selection
+#'
+#' Main entry point. A pathway igraph selects the PageRank-weighted Stan model;
+#' a character gene vector selects the ordinary unweighted model. A mixed KEGG
+#' list is processed element by element using the same full count matrix.
+#'
+#' @param counts Raw nonnegative integer expression counts, genes by cells.
+#' @param pathways One igraph, one character gene vector, or a named mixed list
+#'   of these objects, such as the result of [download_kegg()].
+#' @param iter_sampling Retained posterior iterations per chain, excluding warmup.
+#' @param iter_warmup Warmup iterations per chain.
+#' @param chains Number of MCMC chains per pathway.
+#' @param parallel_chains Maximum concurrent chains within each pathway.
+#' @param output_dir Root directory for combined outputs and per-pathway results.
+#' @param batch Optional technical batch labels, one per cell.
+#' @param size_factors Optional positive sequencing-depth factors, one per cell.
+#' @param anchor_gene A common sign-anchor gene or a named vector with one anchor
+#'   per pathway. NULL selects a variable retained gene separately per pathway.
+#' @param lambda PageRank evidence mixing strength for graph inputs.
+#' @param min_cells_expressed Minimum nonzero cells per retained gene.
+#' @param seed Nonnegative seed for reproducible MCMC and initial values.
+#' @param ... Additional named arguments to [fit_pathway_activity()], such as
+#'   annotation_db, adapt_delta, cache_dir or save_activity_draws. The automatic
+#'   version selection cannot be overridden through this entry point.
+#' @return A `topobpa_collection` list with `activity` (pathways by cells,
+#'   posterior medians of positive Z), `activity_summary` (long intervals),
+#'   `pathways` (individual topobpa_fit objects), gene weights and diagnostics.
+#' @export
+#' @examples
+#' \dontrun{
+#' kegg <- download_kegg('hsa', pathway_ids = c('hsa04630', 'hsa00010'))
+#' result <- TopoBPA(counts, kegg, iter_sampling = 1000, iter_warmup = 1000)
+#' result$activity
+#' }
+TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
+                    chains = 4L, parallel_chains = min(chains, 4L),
+                    output_dir = 'topobpa_results', batch = NULL,
+                    size_factors = NULL, anchor_gene = NULL, lambda = 0.5,
+                    min_cells_expressed = 5L, seed = 20261204L, ...) {
+  .pa_need('Matrix')
+  for (arg in c('iter_sampling', 'iter_warmup', 'chains', 'parallel_chains', 'seed')) {
+    value <- get(arg)
+    minimum <- if (arg %in% c('iter_warmup', 'seed')) 0 else 1
+    if (!is.numeric(value) || length(value) != 1L || !is.finite(value) ||
+        value < minimum || value > .Machine$integer.max || value != as.integer(value)) {
+      stop(arg, ' must be an integer of at least ', minimum, '.', call. = FALSE)
+    }
+  }
+  if (!is.character(output_dir) || length(output_dir) != 1L || is.na(output_dir) || !nzchar(output_dir)) {
+    stop('output_dir must be one directory path.', call. = FALSE)
+  }
+  is_pathway <- function(x) inherits(x, 'igraph') || is.character(x)
+  pathway_id <- function(x, index) {
+    id <- if (inherits(x, 'igraph')) igraph::graph_attr(x, 'pathway_id') else attr(x, 'pathway_id')
+    if (!is.character(id) || length(id) != 1L || is.na(id) || !nzchar(id)) paste0('pathway_', index) else id
+  }
+  if (is_pathway(pathways)) {
+    pathways <- stats::setNames(list(pathways), pathway_id(pathways, 1L))
+  } else if (!is.list(pathways) || !length(pathways) ||
+             !all(vapply(pathways, is_pathway, logical(1L)))) {
+    stop('pathways must be an igraph, a gene character vector, or a list of these objects.', call. = FALSE)
+  }
+  if (is.null(names(pathways))) {
+    names(pathways) <- vapply(seq_along(pathways), function(i) pathway_id(pathways[[i]], i), character(1L))
+  }
+  ids <- names(pathways)
+  if (anyNA(ids) || any(!nzchar(trimws(ids))) || anyDuplicated(ids)) {
+    stop('Pathway names must be unique and nonempty.', call. = FALSE)
+  }
+  for (i in seq_along(pathways)) if (is.character(pathways[[i]]) &&
+      (!length(pathways[[i]]) || anyNA(pathways[[i]]) || any(!nzchar(trimws(pathways[[i]]))))) {
+    stop('Pathway ', ids[i], ' has an empty or invalid gene vector.', call. = FALSE)
+  }
+  if (!is.null(anchor_gene)) {
+    if (!is.character(anchor_gene) || !length(anchor_gene) || anyNA(anchor_gene) || any(!nzchar(anchor_gene))) {
+      stop('anchor_gene must contain nonempty gene names.', call. = FALSE)
+    }
+    if (!is.null(names(anchor_gene))) {
+      if (anyDuplicated(names(anchor_gene)) || !all(ids %in% names(anchor_gene))) {
+        stop('Named anchor_gene values must cover the pathway names.', call. = FALSE)
+      }
+    } else if (length(anchor_gene) != 1L) {
+      stop('Use one common anchor_gene or a named vector of pathway anchors.', call. = FALSE)
+    }
+  }
+  extra <- list(...)
+  protected <- c('version', 'pathway_graph', 'counts', 'output_dir', 'batch',
+    'size_factors', 'anchor_gene', 'lambda', 'min_cells_expressed', 'seed',
+    'chains', 'parallel_chains', 'iter_warmup', 'iter_sampling')
+  if (length(extra) && (is.null(names(extra)) || any(!nzchar(names(extra))) || anyDuplicated(names(extra)))) {
+    stop('Additional fitting arguments must have unique names.', call. = FALSE)
+  }
+  if (any(names(extra) %in% protected)) {
+    stop('Main-function routing and explicit arguments cannot be overridden through ...; version is automatic.', call. = FALSE)
+  }
+  unknown <- setdiff(names(extra), names(formals(fit_pathway_activity)))
+  if (length(unknown)) stop('Unknown fitting arguments: ', paste(unknown, collapse = ', '), call. = FALSE)
+  counts <- .pa_counts(counts)
+  # Compute default depth once on ALL expression genes, shared across pathways.
+  if (is.null(size_factors)) size_factors <- .pa_col_sums(counts)
+  if (!dir.exists(output_dir) && !dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)) {
+    stop('Could not create output_dir.', call. = FALSE)
+  }
+  output_dir <- normalizePath(output_dir, winslash = '/', mustWork = TRUE)
+  fitted <- stats::setNames(vector('list', length(pathways)), ids)
+  for (i in seq_along(pathways)) {
+    id <- ids[i]
+    version <- if (inherits(pathways[[i]], 'igraph')) 'weighted' else 'unweighted'
+    anchor <- if (is.null(anchor_gene)) NULL else if (is.null(names(anchor_gene))) anchor_gene else unname(anchor_gene[[id]])
+    folder <- paste0(sprintf('%03d_', i), gsub('[^[:alnum:]_.-]', '_', id))
+    message('Pathway ', i, '/', length(pathways), ': ', id, ' (', version, ').')
+    fit_args <- c(list(pathway_graph = pathways[[i]], counts = counts, version = version,
+      output_dir = file.path(output_dir, folder), batch = batch, size_factors = size_factors,
+      anchor_gene = anchor, lambda = lambda, min_cells_expressed = min_cells_expressed,
+      seed = seed, chains = chains, parallel_chains = parallel_chains,
+      iter_warmup = iter_warmup, iter_sampling = iter_sampling), extra)
+    fitted[[i]] <- do.call(fit_pathway_activity, fit_args)
+  }
+  activity <- do.call(rbind, lapply(fitted, function(x) {
+    # Assemble the already recovered values directly. Optional helpers in
+    # results.R are called only when users explicitly inspect results.
+    table <- x$activity
+    if (!is.data.frame(table) || !all(c('cell_id', 'version', 'Z_median') %in% names(table)) ||
+        length(unique(table$version)) != 1L) {
+      stop('Automatic routing must produce exactly one recovered model per pathway.')
+    }
+    if (anyDuplicated(table$cell_id) || !setequal(table$cell_id, colnames(counts))) {
+      stop('Recovered cell IDs do not match the expression matrix.')
+    }
+    matrix(table$Z_median[match(colnames(counts), table$cell_id)], nrow = 1L,
+           dimnames = list(NULL, colnames(counts)))
+  }))
+  rownames(activity) <- ids
+  names(dimnames(activity)) <- c('pathway_id', 'cell_id')
+  summaries <- do.call(rbind, lapply(seq_along(fitted), function(i) {
+    data.frame(pathway_id = ids[i], fitted[[i]]$activity, row.names = NULL, check.names = FALSE)
+  }))
+  diagnostics <- do.call(rbind, lapply(seq_along(fitted), function(i) {
+    data.frame(pathway_id = ids[i], fitted[[i]]$diagnostics, row.names = NULL, check.names = FALSE)
+  }))
+  rownames(summaries) <- rownames(diagnostics) <- NULL
+  result <- structure(list(activity = activity, activity_summary = summaries,
+    pathways = fitted, gene_weights = lapply(fitted, `[[`, 'gene_weights'),
+    diagnostics = diagnostics, settings = list(iter_sampling = iter_sampling,
+      iter_warmup = iter_warmup, chains = chains, seed = seed, model_selection = 'input type'),
+    output_dir = output_dir), class = c('topobpa_collection', 'list'))
+  utils::write.csv(activity, file.path(output_dir, 'activity.csv'), row.names = TRUE)
+  utils::write.csv(summaries, file.path(output_dir, 'activity_summary.csv'), row.names = FALSE)
+  utils::write.csv(diagnostics, file.path(output_dir, 'diagnostics.csv'), row.names = FALSE)
+  saved <- result
+  saved$pathways <- lapply(saved$pathways, function(x) {x$fits <- NULL; x})
+  saveRDS(saved, file.path(output_dir, 'result.rds'))
+  result
+}
+
+#' Prepare, fit and recover one pathway's cell activities
+#'
+#' Convenience entry point composing the three workflow scripts. For explicit
+#' control of each stage use [prepare_pathway_data()], [fit_pathway_model()] and
+#' [recover_activity()]. Auto selects weighted for networks and unweighted for
+#' gene vectors. Version both remains available for direct model comparisons.
+#' @inheritParams prepare_pathway_data
+#' @inheritParams fit_pathway_model
+#' @param counts Raw counts, or NULL when supplying topobpa_data.
+#' @param save_activity_draws Whether to save posterior activity draws.
+#' @return A topobpa_fit object with per-cell posterior summaries and diagnostics.
+#' @export
+fit_pathway_activity <- function(pathway_graph, counts = NULL, batch = NULL, size_factors = NULL,
+    version = c('auto', 'weighted', 'unweighted', 'both'), gene_id_map = NULL, annotation_db = NULL,
+    anchor_gene = NULL, output_dir = 'topobpa_results',
+    chains = 4L, parallel_chains = min(chains, 4L), iter_warmup = 500L, iter_sampling = 500L,
+    lambda = 0.5, evidence_temperature = 1, seed = 20261204L,
+    adapt_delta = 0.95, max_treedepth = 12L, refresh = 100L,
+    min_cells_expressed = 5L, min_genes = 2L, damping = 0.85,
+    max_dense_elements = 5e7, alpha_prior_mean = NULL, alpha_prior_sd = 2.5,
+    beta_scale_prior = 1, batch_prior_sd = 0.5,
+    log_phi_prior_mean = log(5), log_phi_prior_sd = 1.5,
+    cmdstan_path = NULL, stan_dir = NULL, save_fit = TRUE,
+    save_activity_draws = TRUE, cache_dir = NULL) {
+  version <- match.arg(version)
+  if (inherits(pathway_graph, 'topobpa_data')) {
+    if (!is.null(counts)) stop('Omit counts when supplying prepared topobpa_data.')
+    prepared <- pathway_graph
+  } else {
+    prepared <- prepare_pathway_data(pathway_graph, counts, batch, size_factors,
+      gene_id_map, annotation_db, anchor_gene, lambda, damping, min_cells_expressed,
+      min_genes, max_dense_elements, alpha_prior_mean, alpha_prior_sd,
+      beta_scale_prior, batch_prior_sd, log_phi_prior_mean, log_phi_prior_sd)
+  }
+  sampled <- fit_pathway_model(prepared, version = version, output_dir = output_dir,
+    chains = chains, parallel_chains = parallel_chains, iter_warmup = iter_warmup,
+    iter_sampling = iter_sampling, evidence_temperature = evidence_temperature,
+    seed = seed, adapt_delta = adapt_delta, max_treedepth = max_treedepth,
+    refresh = refresh, cmdstan_path = cmdstan_path, stan_dir = stan_dir,
+    save_fit = save_fit, cache_dir = cache_dir)
+  recover_activity(sampled, save_activity_draws = save_activity_draws)
+}
