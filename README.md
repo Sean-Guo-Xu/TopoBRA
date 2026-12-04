@@ -84,8 +84,36 @@ result <- readRDS("topobpa_results/result.rds")
 
 先查看 `strict_diagnostic_pass`：未通过时应增加采样并复查 R-hat、ESS、发散等指标。活性是相对转录潜变量，不能直接等同于功能活性或因果效应。
 
+## 6. 可选：KNN 平滑
+
+`R/knn.R` 中的 `smooth_pathway_scores_knn()` 沿用 ProbScorer 的 UMI 加权近邻算法，在拟合后单独调用。输入是通路 × 细胞的活性矩阵、已有的 UMAP 或 Harmony 坐标，以及从完整原始计数计算的每个细胞总 UMI。依赖 `RANN` 随包安装。
+
+```r
+# 坐标矩阵：细胞为行、降维维度为列，行名应与活性矩阵的细胞名一致。
+umap <- readRDS("umap_embeddings.rds")  # 换成自己的 UMAP 坐标
+umi <- Matrix::colSums(counts)
+
+smoothed <- smooth_pathway_scores_knn(
+  score_matrix = result$activity,
+  umap_embeddings = umap,
+  umi = umi,
+  k = 15
+)
+write.csv(smoothed, "topobpa_results/activity_knn.csv")
+
+# 使用已有 Harmony 坐标时，改用 harmony_embeddings 参数：
+# harmony <- readRDS("harmony_embeddings.rds")
+# smoothed <- smooth_pathway_scores_knn(
+#   result$activity, harmony_embeddings = harmony, umi = umi, k = 15
+# )
+```
+
+函数按细胞名对齐输入，输出维度与顺序不变；`k` 必须小于细胞数。每个细胞保留自身分数的比例为 `自身 UMI / (自身 UMI + 邻居平均 UMI)`，剩余部分来自反距离加权的邻居分数，自身不算邻居。
+
+示例平滑正值活性 Z。若想平滑 log 活性 u，可将 `score_matrix` 换成 `activity_scores(result, scale = "u", format = "matrix")`。平滑结果是后处理点估计，不会更新原始后验区间或收敛诊断，也不能修复采样不收敛。
+
 ## 测试
 
-在下载的仓库根目录运行 `testthat::test_local()`。本次版本验证：272 项断言通过，`R CMD check --no-manual` 为 `Status: OK`。三通路真实数据流程的 11 项功能检查通过；每链 500 次预热和 500 次正式采样的短链测试未全部满足严格收敛阈值。
+在下载的仓库根目录运行 `testthat::test_local()`（需先安装 `testthat`）。本次版本验证：296 项断言通过，包含 24 项 KNN 检查，`R CMD check --no-manual` 为 `Status: OK`。三通路真实数据流程的 11 项功能检查通过；每链 500 次预热和 500 次正式采样的短链测试未全部满足严格收敛阈值。
 
-更多参数见 `?TopoBPA` 和 `?download_kegg`；命令行入口位于 `inst/examples/run_topobpa.R`。
+更多参数见 `?TopoBPA`、`?download_kegg` 和 `?smooth_pathway_scores_knn`；命令行入口位于 `inst/examples/run_topobpa.R`。

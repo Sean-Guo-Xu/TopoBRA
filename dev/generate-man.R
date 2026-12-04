@@ -59,9 +59,16 @@ common <- c(
   graphite_cache_file = "Optional explicit graphite archive RDS. Standard existing user caches are also searched before a bulk graphite download.",
   pathways = "One igraph, one character gene vector, or a mixed list of these pathway objects. Igraph selects weighted fitting and a vector selects unweighted fitting.",
   prepared = "A topobpa_data object returned by prepare_pathway_data().",
-  model_fit = "A topobpa_model_fit object containing raw fits, prepared inputs, settings and output location."
+  model_fit = "A topobpa_model_fit object containing raw fits, prepared inputs, settings and output location.",
+  score_matrix = "Finite numeric matrix with pathways in rows and cells in columns. Supports positive Z or log-scale u point estimates.",
+  harmony_embeddings = "Harmony coordinates, cells by dimensions, as a numeric matrix or data frame. Row names are aligned to score_matrix cell names when both are present; otherwise row order is used.",
+  umi = "Positive numeric vector of total UMI counts per cell from the full raw count matrix. Named values are aligned to score_matrix cell names; otherwise column order is used.",
+  k = "Positive integer number of neighbouring cells, strictly smaller than the number of cells. The query cell itself is excluded.",
+  umap_embeddings = "UMAP coordinates, cells by dimensions, with the same alignment rules as harmony_embeddings. Supply only one embedding.",
+  embedding_method = "Neighbourhood embedding: auto detects the supplied embedding; harmony or umap requires the corresponding input. The function does not compute embeddings."
 )
 references <- list(
+  smooth_pathway_scores_knn = c("Smooth pathway scores with UMI-aware KNN weights", "Optional post-processing ported from ProbScorer. Combine each cell's pathway scores with inverse-distance-weighted neighbour scores in supplied Harmony or UMAP coordinates.", "A numeric matrix with the same dimensions, names and ordering as score_matrix. Input point estimates, posterior intervals and diagnostics are not modified."),
   download_kegg = c("Download KEGG as a named list of graphs and gene sets", "Prefer the bulk graphite KEGG collection and existing archives. Supplement missing requested pathways using official KEGG REST annotations and KGML. Cache entries and source provenance separately from model fitting.", "A named list keyed by pathway ID, containing igraph objects or character gene vectors, with organism, gene_id, catalog, catalog_source and kegg_metadata attributes. The auto graphite collection is not the complete official KEGG catalog. Metadata record the actual source, cache and source timestamp; failed requests are not classified as absent networks."),
   load_kegg_pathway = c("Load one KEGG pathway", "Retrieve one element using the same KEGG download and cache contract.", "An igraph gene network or character gene-name vector."),
   compute_gene_weights = c("Compute full-network gene PageRank", "Compute PageRank on the complete pathway before expression intersection.", "A data frame with graph_gene and page_rank columns."),
@@ -115,10 +122,23 @@ for (name in names(references)) {
       "The weighted target counts the prior once and multiplies each gene log likelihood by its weight and temperature.",
       "Weighted intervals describe a generalized posterior and require separate calibration.",
       "This is relative transcriptional activity, not a direct functional or causal measurement.}")
+  } else if (name == "smooth_pathway_scores_knn") {
+    c("\\details{The retained fraction of the cell's own score is its UMI count divided by the sum of its UMI count and the arithmetic mean UMI count of its k neighbours.",
+      "The remaining fraction is a weighted average of neighbour scores, with weights proportional to inverse Euclidean distance.",
+      "Distances at most sqrt(.Machine$double.eps) are treated as coincident: these neighbours share all neighbour weight equally.",
+      "Smoothing operates on the supplied scale; smoothing Z is generally different from exponentiating smoothed u.",
+      "This is post-processing of point estimates, not posterior inference or a remedy for poor MCMC convergence.}")
   } else character()
   examples <- if (name == "compute_gene_weights") {
     c("\\examples{", "edges <- data.frame(from = c(\"A\", \"B\", \"X\"), to = c(\"B\", \"C\", \"B\"))",
       "compute_gene_weights(edges)", "}")
+  } else if (name == "smooth_pathway_scores_knn") {
+    c("\\examples{", "scores <- matrix(c(1, 3, 5), nrow = 1,",
+      "                 dimnames = list(\"pathway\", c(\"A\", \"B\", \"C\")))",
+      "embedding <- matrix(c(0, 1, 3), ncol = 1,",
+      "                    dimnames = list(c(\"A\", \"B\", \"C\"), \"UMAP_1\"))",
+      "smooth_pathway_scores_knn(scores, umap_embeddings = embedding,",
+      "                          umi = c(A = 10, B = 20, C = 30), k = 1)", "}")
   } else character()
   rd <- c(paste0("\\name{", name, "}"), paste0("\\alias{", name, "}"),
           paste0("\\title{", info[1L], "}"), paste0("\\description{", info[2L], "}"),

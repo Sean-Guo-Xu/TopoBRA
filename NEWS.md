@@ -1,5 +1,6 @@
 # TopoBPA 0.0.0.9000
 
+* Add standalone UMI-aware KNN smoothing from ProbScorer in R/knn.R, with Harmony/UMAP inputs and cell-name alignment. Smoothing is optional post-processing of point estimates.
 * Omit zero-row batch initial values when there is only one batch, avoiding dimension loss in CmdStan JSON initialization; retain matrix initialization for multiple batches.
 * Correct S3 method documentation, the NEWS version heading, and the optional posterior dependency declaration for package checks.
 * Initialize the package and public graph, preparation, fitting, and result APIs.

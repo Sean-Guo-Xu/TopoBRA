@@ -18,6 +18,7 @@ Imports:
     KEGGREST,
     Matrix,
     methods,
+    RANN,
     stats,
     tools,
     utils,
