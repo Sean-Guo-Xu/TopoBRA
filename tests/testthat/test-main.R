@@ -113,3 +113,40 @@ test_that("pathway-specific anchors stay associated with pathway IDs", {
   expect_identical(unname(calls$values[[1L]]$anchor_gene), "A")
   expect_identical(unname(calls$values[[2L]]$anchor_gene), "B")
 })
+
+test_that("cores bounds pathway workers and preserves explicit chain parallelism", {
+  x <- preparation_fixture()
+  calls <- mock_main_fit()
+  fit <- function(...) TopoBPA(x$counts, c("A", "B"), ..., output_dir = tempfile())
+  default <- fit()
+  expect_identical(calls$values[[1L]]$chains, 4L)
+  expect_identical(calls$values[[1L]]$parallel_chains, 1L)
+  expect_identical(default$settings$cores, 1L)
+  expect_identical(fit(cores = 32)$settings$pathway_workers, 1L)
+  expect_identical(calls$values[[2L]]$parallel_chains, 1L)
+  expect_identical(fit(parallel_chains = 4)$settings$parallel_chains, 4L)
+  expect_identical(fit(cores = 2, parallel_chains = 4)$settings$parallel_chains, 2L)
+  for (bad in list(0, -1, NA_real_, Inf, 2.5, TRUE, "4", c(1, 2))) {
+    expect_error(fit(cores = bad), "cores")
+  }
+  expect_length(calls$values, 4L)
+})
+
+test_that("an explicit budget is divided across chains and available pathways", {
+  x <- preparation_fixture()
+  seen <- NULL
+  testthat::local_mocked_bindings(
+    .pa_parallel_pathways = function(jobs, workers) {
+      seen <<- workers
+      lapply(jobs, function(job) main_fit_fixture(job$args$counts, job$args$version))
+    }, .package = "TopoBPA")
+  paths <- rep(list(c("A", "B")), 40L)
+  out <- TopoBPA(x$counts, paths, cores = 32, output_dir = tempfile())
+  expect_equal(seen, 32)
+  expect_identical(out$settings$parallel_chains, 1L)
+  out <- TopoBPA(x$counts, paths, cores = 32, parallel_chains = 4, output_dir = tempfile())
+  expect_equal(seen, 8)
+  expect_identical(out$settings$parallel_chains, 4L)
+  out <- TopoBPA(x$counts, paths[1:3], cores = 32, output_dir = tempfile())
+  expect_equal(seen, 3)
+})

@@ -18,6 +18,7 @@ Imports:
     KEGGREST,
     Matrix,
     methods,
+    parallel,
     RANN,
     stats,
     tools,
@@ -29,6 +30,7 @@ Suggests:
     graph,
     graphite,
     org.Hs.eg.db,
+    pkgload,
     posterior,
     testthat (>= 3.0.0)
 Additional_repositories: https://mc-stan.org/r-packages/

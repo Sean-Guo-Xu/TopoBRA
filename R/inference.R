@@ -51,7 +51,7 @@
 #'   or both versions for an explicit comparison.
 #' @param output_dir Directory for prepared inputs, chain outputs and fit files.
 #' @param chains Number of MCMC chains.
-#' @param parallel_chains Maximum simultaneous chains.
+#' @param parallel_chains Maximum simultaneous chains. Defaults to one.
 #' @param iter_warmup Warmup iterations per chain.
 #' @param iter_sampling Retained sampling iterations per chain, excluding warmup.
 #' @param evidence_temperature Positive weighted-likelihood multiplier; not used
@@ -76,7 +76,7 @@
 #' result <- recover_activity(sampled)
 #' }
 fit_pathway_model <- function(prepared, version = c('auto', 'weighted', 'unweighted', 'both'),
-    output_dir = 'topobpa_results', chains = 4L, parallel_chains = min(chains, 4L),
+    output_dir = 'topobpa_results', chains = 4L, parallel_chains = 1L,
     iter_warmup = 500L, iter_sampling = 500L, evidence_temperature = 1,
     seed = 20261204L, adapt_delta = 0.95, max_treedepth = 12L, refresh = 100L,
     cmdstan_path = NULL, stan_dir = NULL, save_fit = TRUE, cache_dir = NULL) {
@@ -142,7 +142,10 @@ fit_pathway_model <- function(prepared, version = c('auto', 'weighted', 'unweigh
   fits <- stats::setNames(vector('list', length(versions)), versions)
   inits <- .pa_initial_values(prepared, chains, seed)
   for (v in versions) {
-    compiled <- .pa_compile_model(v, cache_dir = cache_dir, stan_dir = stan_dir)
+    compiled <- .pa_worker_models[[v]]
+    if (is.null(compiled)) {
+      compiled <- .pa_compile_model(v, cache_dir = cache_dir, stan_dir = stan_dir)
+    }
     data <- prepared$stan_data
     if (v == 'weighted') {
       data$gene_weights <- prepared$gene_weights$weight_weighted

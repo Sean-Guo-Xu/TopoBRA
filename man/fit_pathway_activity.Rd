@@ -5,9 +5,9 @@
 \usage{
 fit_pathway_activity(pathway_graph, counts = NULL, batch = NULL, size_factors = NULL, version = c("auto", 
     "weighted", "unweighted", "both"), gene_id_map = NULL, annotation_db = NULL, anchor_gene = NULL, 
-    output_dir = "topobpa_results", chains = 4L, parallel_chains = min(chains, 4L), 
-    iter_warmup = 500L, iter_sampling = 500L, lambda = 0.5, evidence_temperature = 1, 
-    seed = 20261204L, adapt_delta = 0.95, max_treedepth = 12L, refresh = 100L, min_cells_expressed = 5L, 
+    output_dir = "topobpa_results", chains = 4L, parallel_chains = 1L, iter_warmup = 500L, 
+    iter_sampling = 500L, lambda = 0.5, evidence_temperature = 1, seed = 20261204L, 
+    adapt_delta = 0.95, max_treedepth = 12L, refresh = 100L, min_cells_expressed = 5L, 
     min_genes = 2L, damping = 0.85, max_dense_elements = 5e+07, alpha_prior_mean = NULL, 
     alpha_prior_sd = 2.5, beta_scale_prior = 1, batch_prior_sd = 0.5, log_phi_prior_mean = log(5), 
     log_phi_prior_sd = 1.5, cmdstan_path = NULL, stan_dir = NULL, save_fit = TRUE, 
@@ -24,8 +24,8 @@ fit_pathway_activity(pathway_graph, counts = NULL, batch = NULL, size_factors = 
   \item{annotation_db}{Optional AnnotationDbi organism-package name. Human KEGG Pathway inputs can select org.Hs.eg.db automatically.}
   \item{anchor_gene}{One retained gene with a positive loading, fixing the sign of the latent coordinate. NULL selects a variable gene automatically.}
   \item{output_dir}{Directory for summaries, posterior draws, and chain outputs.}
-  \item{chains}{Number of MCMC chains.}
-  \item{parallel_chains}{Maximum number of concurrent chains.}
+  \item{chains}{Number of MCMC chains per pathway. Defaults to four.}
+  \item{parallel_chains}{Maximum concurrent chains per pathway. Defaults to one, so the chains run sequentially.}
   \item{iter_warmup}{Warmup iterations per chain.}
   \item{iter_sampling}{Retained iterations per chain.}
   \item{lambda}{PageRank mixing strength in [0,1]. A value of zero gives equal likelihood weights.}

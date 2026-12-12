@@ -1,6 +1,8 @@
 # Run after installing TopoBPA:
 # Rscript run_topobpa.R inputs.rds [iter_sampling] [iter_warmup] [output_dir]
 # inputs.rds contains counts and pathways (one graph/vector or a named list).
+# Use settings = list(cores = 32L) to distribute pathways across 32 workers.
+# Each worker runs four chains sequentially by default.
 # The previous single-pathway field pathway_graph is also accepted.
 
 library(TopoBPA)

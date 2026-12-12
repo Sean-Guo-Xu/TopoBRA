@@ -10,7 +10,11 @@
 #' @param iter_sampling Retained posterior iterations per chain, excluding warmup.
 #' @param iter_warmup Warmup iterations per chain.
 #' @param chains Number of MCMC chains per pathway.
-#' @param parallel_chains Maximum concurrent chains within each pathway.
+#' @param parallel_chains Maximum concurrent chains per pathway. Default 1
+#'   runs all four chains in sequence.
+#' @param cores Total concurrent sampling budget. By default one worker runs
+#'   one pathway at a time. Free workers immediately take the next pathway.
+#'   With explicit chain parallelism each worker reserves parallel_chains slots.
 #' @param output_dir Root directory for combined outputs and per-pathway results.
 #' @param batch Optional technical batch labels, one per cell.
 #' @param size_factors Optional positive sequencing-depth factors, one per cell.
@@ -33,12 +37,12 @@
 #' result$activity
 #' }
 TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
-                    chains = 4L, parallel_chains = min(chains, 4L),
+                    chains = 4L, parallel_chains = 1L,
                     output_dir = 'topobpa_results', batch = NULL,
                     size_factors = NULL, anchor_gene = NULL, lambda = 0.5,
-                    min_cells_expressed = 5L, seed = 20261204L, ...) {
+                    min_cells_expressed = 5L, seed = 20261204L, cores = 1L, ...) {
   .pa_need('Matrix')
-  for (arg in c('iter_sampling', 'iter_warmup', 'chains', 'parallel_chains', 'seed')) {
+  for (arg in c('iter_sampling', 'iter_warmup', 'chains', 'parallel_chains', 'seed', 'cores')) {
     value <- get(arg)
     minimum <- if (arg %in% c('iter_warmup', 'seed')) 0 else 1
     if (!is.numeric(value) || length(value) != 1L || !is.finite(value) ||
@@ -46,6 +50,10 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
       stop(arg, ' must be an integer of at least ', minimum, '.', call. = FALSE)
     }
   }
+  # Preserve calls that explicitly requested concurrent chains before cores existed.
+  if (missing(cores)) cores <- min(chains, parallel_chains)
+  cores <- as.integer(cores)
+  parallel_chains <- as.integer(min(chains, parallel_chains, cores))
   if (!is.character(output_dir) || length(output_dir) != 1L || is.na(output_dir) || !nzchar(output_dir)) {
     stop('output_dir must be one directory path.', call. = FALSE)
   }
@@ -102,20 +110,25 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
     stop('Could not create output_dir.', call. = FALSE)
   }
   output_dir <- normalizePath(output_dir, winslash = '/', mustWork = TRUE)
-  fitted <- stats::setNames(vector('list', length(pathways)), ids)
-  for (i in seq_along(pathways)) {
+  workers <- min(length(pathways), cores %/% parallel_chains)
+  jobs <- lapply(seq_along(pathways), function(i) {
     id <- ids[i]
     version <- if (inherits(pathways[[i]], 'igraph')) 'weighted' else 'unweighted'
     anchor <- if (is.null(anchor_gene)) NULL else if (is.null(names(anchor_gene))) anchor_gene else unname(anchor_gene[[id]])
     folder <- paste0(sprintf('%03d_', i), gsub('[^[:alnum:]_.-]', '_', id))
-    message('Pathway ', i, '/', length(pathways), ': ', id, ' (', version, ').')
     fit_args <- c(list(pathway_graph = pathways[[i]], counts = counts, version = version,
       output_dir = file.path(output_dir, folder), batch = batch, size_factors = size_factors,
       anchor_gene = anchor, lambda = lambda, min_cells_expressed = min_cells_expressed,
       seed = seed, chains = chains, parallel_chains = parallel_chains,
       iter_warmup = iter_warmup, iter_sampling = iter_sampling), extra)
-    fitted[[i]] <- do.call(fit_pathway_activity, fit_args)
+    list(id = id, index = i, total = length(pathways), args = fit_args)
+  })
+  fitted <- if (workers == 1L) {
+    lapply(jobs, .pa_run_pathway)
+  } else {
+    .pa_parallel_pathways(jobs, workers)
   }
+  names(fitted) <- ids
   activity <- do.call(rbind, lapply(fitted, function(x) {
     # Assemble the already recovered values directly. Optional helpers in
     # results.R are called only when users explicitly inspect results.
@@ -142,7 +155,8 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
   result <- structure(list(activity = activity, activity_summary = summaries,
     pathways = fitted, gene_weights = lapply(fitted, `[[`, 'gene_weights'),
     diagnostics = diagnostics, settings = list(iter_sampling = iter_sampling,
-      iter_warmup = iter_warmup, chains = chains, seed = seed, model_selection = 'input type'),
+      iter_warmup = iter_warmup, chains = chains, parallel_chains = parallel_chains,
+      cores = cores, pathway_workers = workers, seed = seed, model_selection = 'input type'),
     output_dir = output_dir), class = c('topobpa_collection', 'list'))
   utils::write.csv(activity, file.path(output_dir, 'activity.csv'), row.names = TRUE)
   utils::write.csv(summaries, file.path(output_dir, 'activity_summary.csv'), row.names = FALSE)
@@ -168,7 +182,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
 fit_pathway_activity <- function(pathway_graph, counts = NULL, batch = NULL, size_factors = NULL,
     version = c('auto', 'weighted', 'unweighted', 'both'), gene_id_map = NULL, annotation_db = NULL,
     anchor_gene = NULL, output_dir = 'topobpa_results',
-    chains = 4L, parallel_chains = min(chains, 4L), iter_warmup = 500L, iter_sampling = 500L,
+    chains = 4L, parallel_chains = 1L, iter_warmup = 500L, iter_sampling = 500L,
     lambda = 0.5, evidence_temperature = 1, seed = 20261204L,
     adapt_delta = 0.95, max_treedepth = 12L, refresh = 100L,
     min_cells_expressed = 5L, min_genes = 2L, damping = 0.85,

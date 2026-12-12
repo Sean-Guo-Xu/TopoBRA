@@ -53,8 +53,7 @@ pathways <- download_kegg(
 result <- TopoBPA(
   counts = counts,
   pathways = pathways,
-  chains = 4,
-  parallel_chains = 4,
+  cores = 3,
   iter_warmup = 1000,
   iter_sampling = 1000,
   output_dir = "topobpa_results",
@@ -62,7 +61,11 @@ result <- TopoBPA(
 )
 ```
 
-首次拟合需要编译 Stan 模型。预热和正式采样次数均按每条链计算；可降低 `parallel_chains` 以减少同时运行的链数。
+`cores` 控制同时运行的采样任务数，默认值为 1。每条通路默认依次跑完 4 条链，预热和正式采样次数均按每条链计算。上例的 3 条通路可同时拟合。
+
+如果有 32 个可用核心和大量通路，只需把上例改成 `cores = 32`。最多 32 个工作进程各跑一条通路，谁先完成就领取下一条，结果仍按输入顺序排列。通路少于 32 条时只启动所需的进程。首次运行会先编译所需的 Stan 模型。多进程运行时可在输出目录的 `workers.log` 查看进度。
+
+如需在同一条通路内并行跑链，可显式设 `parallel_chains`。例如 `cores = 32, parallel_chains = 4` 最多同时拟合 8 条通路。只传 `parallel_chains = 4` 仍按原用法逐条通路运行。每个进程都会占用内存，大数据可先从较小的 `cores` 开始。
 
 - 有技术批次时传入 `batch`，按表达矩阵列顺序排列；不要把处理组别当成技术批次。
 - 默认自动选择正载荷锚定基因；也可用 `anchor_gene` 指定。它用于固定活性方向，不代表功能激活方向已经验证。
@@ -73,6 +76,7 @@ result <- TopoBPA(
 ```r
 result$activity                  # 通路 × 细胞；正值活性 Z 的后验中位数
 result$activity_summary          # 每个细胞的活性与后验区间
+result$settings$pathway_workers  # 实际使用的通路工作进程数
 fit_diagnostics(result)          # 收敛与采样诊断
 activity_scores(result, scale = "u")  # log 活性及区间
 
@@ -114,6 +118,6 @@ write.csv(smoothed, "topobpa_results/activity_knn.csv")
 
 ## 测试
 
-在下载的仓库根目录运行 `testthat::test_local()`（需先安装 `testthat`）。本次版本验证：296 项断言通过，包含 24 项 KNN 检查，`R CMD check --no-manual` 为 `Status: OK`。三通路真实数据流程的 11 项功能检查通过；每链 500 次预热和 500 次正式采样的短链测试未全部满足严格收敛阈值。
+在下载的仓库根目录运行 `testthat::test_local()`（需安装 `testthat`）。测试包括通路调度、模型选型、活性恢复和 KNN 平滑。功能测试通过不能替代对实际数据的收敛检查。
 
 更多参数见 `?TopoBPA`、`?download_kegg` 和 `?smooth_pathway_scores_knn`；命令行入口位于 `inst/examples/run_topobpa.R`。

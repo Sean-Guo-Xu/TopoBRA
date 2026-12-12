@@ -29,7 +29,9 @@ common <- c(
   log_phi_prior_sd = "Positive standard deviation of the log NB2 dispersion prior.",
   version = "Model versions: auto (input type), both, weighted, or unweighted when fitting; optional versions to select when extracting or plotting.",
   output_dir = "Directory for summaries, posterior draws, and chain outputs.",
-  chains = "Number of MCMC chains.", parallel_chains = "Maximum number of concurrent chains.",
+  chains = "Number of MCMC chains per pathway. Defaults to four.",
+  parallel_chains = "Maximum concurrent chains per pathway. Defaults to one, so the chains run sequentially.",
+  cores = "Positive integer budget for concurrent sampling, default one. Each available worker takes one pathway at a time. If omitted, explicit parallel_chains still runs that many chains for a single pathway at a time.",
   iter_warmup = "Warmup iterations per chain.", iter_sampling = "Retained iterations per chain.",
   evidence_temperature = "Positive multiplier of the weighted log likelihood; unused by the ordinary target.",
   seed = "Nonnegative random seed for Stan and reproducible initial values.",
@@ -122,6 +124,11 @@ for (name in names(references)) {
       "The weighted target counts the prior once and multiplies each gene log likelihood by its weight and temperature.",
       "Weighted intervals describe a generalized posterior and require separate calibration.",
       "This is relative transcriptional activity, not a direct functional or causal measurement.}")
+  } else if (name == "TopoBPA") {
+    c("\\details{The coordinator computes depth on all genes and compiles each required model before launching parallel workers.",
+      "With the default sequential chains, cores = 32 fits up to 32 pathways at once. Each free worker takes the next pathway immediately. Results retain input order.",
+      "Explicit chain concurrency is capped at the smaller of chains and cores. The number of pathway workers is the smaller of the pathway count and floor(cores / effective parallel chains).",
+      "Worker output is recorded in workers.log for multi-worker runs. The sampling budget does not pin processes to physical cores.}")
   } else if (name == "smooth_pathway_scores_knn") {
     c("\\details{The retained fraction of the cell's own score is its UMI count divided by the sum of its UMI count and the arithmetic mean UMI count of its k neighbours.",
       "The remaining fraction is a weighted average of neighbour scores, with weights proportional to inverse Euclidean distance.",
