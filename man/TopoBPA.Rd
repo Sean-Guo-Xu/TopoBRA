@@ -5,7 +5,7 @@
 \usage{
 TopoBPA(counts, pathways, iter_sampling = 500L, iter_warmup = 500L, chains = 4L, 
     parallel_chains = 1L, output_dir = "topobpa_results", batch = NULL, size_factors = NULL, 
-    anchor_gene = NULL, lambda = 0.5, min_cells_expressed = 5L, seed = 20261204L, cores = 1L, 
+    anchor_gene = NULL, lambda = 0.5, min_cells_expressed = 5L, seed = 20261204L, cores = 4L, 
     ...) 
 
 }
@@ -23,7 +23,7 @@ TopoBPA(counts, pathways, iter_sampling = 500L, iter_warmup = 500L, chains = 4L,
   \item{lambda}{PageRank mixing strength in [0,1]. A value of zero gives equal likelihood weights.}
   \item{min_cells_expressed}{Minimum number of cells with a positive count for a retained gene.}
   \item{seed}{Nonnegative random seed for Stan and reproducible initial values.}
-  \item{cores}{Positive integer budget for concurrent sampling, default one. Each available worker takes one pathway at a time. If omitted, explicit parallel_chains still runs that many chains for a single pathway at a time.}
+  \item{cores}{Positive integer budget for concurrent sampling, default four. Each available worker takes one pathway at a time. Concurrent chains within a pathway share this budget.}
   \item{...}{Additional arguments passed to printing or plotting methods, or unused where indicated.}
 }
 \value{A topobpa_collection list with activity (pathway-by-cell positive Z medians), activity_summary (long posterior intervals), individual fitted pathways, gene weights, diagnostics, settings and output_dir.}

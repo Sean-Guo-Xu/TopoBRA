@@ -43,7 +43,7 @@ test_that("main routes a mixed KEGG list by original object type", {
   calls <- mock_main_fit()
   out <- tempfile("topobpa-main-")
   result <- TopoBPA(x$counts, list(network = x$graph, genes = c("A", "B")),
-                   iter_sampling = 73L, iter_warmup = 41L, chains = 2L,
+                   iter_sampling = 73L, iter_warmup = 41L, chains = 2L, cores = 1L,
                    output_dir = out, min_cells_expressed = 2L)
   expect_s3_class(result, "topobpa_collection")
   expect_length(calls$values, 2L)
@@ -108,7 +108,7 @@ test_that("pathway-specific anchors stay associated with pathway IDs", {
   x <- preparation_fixture()
   calls <- mock_main_fit()
   TopoBPA(x$counts, list(network = x$graph, genes = c("A", "B")),
-          anchor_gene = c(genes = "B", network = "A"),
+          anchor_gene = c(genes = "B", network = "A"), cores = 1L,
           output_dir = tempfile("topobpa-anchor-"))
   expect_identical(unname(calls$values[[1L]]$anchor_gene), "A")
   expect_identical(unname(calls$values[[2L]]$anchor_gene), "B")
@@ -121,7 +121,8 @@ test_that("cores bounds pathway workers and preserves explicit chain parallelism
   default <- fit()
   expect_identical(calls$values[[1L]]$chains, 4L)
   expect_identical(calls$values[[1L]]$parallel_chains, 1L)
-  expect_identical(default$settings$cores, 1L)
+  expect_identical(default$settings$cores, 4L)
+  expect_identical(default$settings$pathway_workers, 1L)
   expect_identical(fit(cores = 32)$settings$pathway_workers, 1L)
   expect_identical(calls$values[[2L]]$parallel_chains, 1L)
   expect_identical(fit(parallel_chains = 4)$settings$parallel_chains, 4L)
@@ -132,7 +133,7 @@ test_that("cores bounds pathway workers and preserves explicit chain parallelism
   expect_length(calls$values, 4L)
 })
 
-test_that("an explicit budget is divided across chains and available pathways", {
+test_that("default and explicit budgets are divided across chains and pathways", {
   x <- preparation_fixture()
   seen <- NULL
   testthat::local_mocked_bindings(
@@ -141,6 +142,12 @@ test_that("an explicit budget is divided across chains and available pathways", 
       lapply(jobs, function(job) main_fit_fixture(job$args$counts, job$args$version))
     }, .package = "TopoBPA")
   paths <- rep(list(c("A", "B")), 40L)
+  out <- TopoBPA(x$counts, paths, output_dir = tempfile())
+  expect_identical(seen, 4L)
+  expect_identical(out$settings$parallel_chains, 1L)
+  out <- TopoBPA(x$counts, paths, parallel_chains = 2L, output_dir = tempfile())
+  expect_identical(seen, 2L)
+  expect_identical(out$settings$cores, 4L)
   out <- TopoBPA(x$counts, paths, cores = 32, output_dir = tempfile())
   expect_equal(seen, 32)
   expect_identical(out$settings$parallel_chains, 1L)

@@ -53,7 +53,6 @@ pathways <- download_kegg(
 result <- TopoBPA(
   counts = counts,
   pathways = pathways,
-  cores = 3,
   iter_warmup = 1000,
   iter_sampling = 1000,
   output_dir = "topobpa_results",
@@ -61,7 +60,7 @@ result <- TopoBPA(
 )
 ```
 
-`cores` 控制同时运行的采样任务数，默认值为 1。每条通路默认依次跑完 4 条链，预热和正式采样次数均按每条链计算。上例的 3 条通路可同时拟合。
+省略 `cores` 时默认使用 4 核，最多同时拟合 4 条通路。上例只有 3 条通路，因此启动 3 个工作进程。每条通路默认依次跑完 4 条链，预热和正式采样次数均按每条链计算。需要单核运行时设置 `cores = 1`。
 
 如果有 32 个可用核心和大量通路，只需把上例改成 `cores = 32`。最多 32 个工作进程各跑一条通路，谁先完成就领取下一条，结果仍按输入顺序排列。通路少于 32 条时只启动所需的进程。首次运行会先编译所需的 Stan 模型。多进程运行时可在输出目录的 `workers.log` 查看进度。
 

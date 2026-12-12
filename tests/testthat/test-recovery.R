@@ -172,7 +172,7 @@ test_that("all four workflow scripts compose with automatic graph and gene-set r
   # draw recovery, accessors, and main-function persistence execute normally.
   result <- suppressWarnings(TopoBPA(
     counts, list(network = graph, genes = genes),
-    iter_sampling = 16L, iter_warmup = 10L, chains = 2L, parallel_chains = 2L,
+    iter_sampling = 16L, iter_warmup = 10L, chains = 2L, parallel_chains = 2L, cores = 2L,
     min_cells_expressed = 1L, anchor_gene = genes[1L], save_fit = FALSE,
     output_dir = output_dir
   ))

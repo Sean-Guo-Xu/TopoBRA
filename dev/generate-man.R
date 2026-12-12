@@ -31,7 +31,7 @@ common <- c(
   output_dir = "Directory for summaries, posterior draws, and chain outputs.",
   chains = "Number of MCMC chains per pathway. Defaults to four.",
   parallel_chains = "Maximum concurrent chains per pathway. Defaults to one, so the chains run sequentially.",
-  cores = "Positive integer budget for concurrent sampling, default one. Each available worker takes one pathway at a time. If omitted, explicit parallel_chains still runs that many chains for a single pathway at a time.",
+  cores = "Positive integer budget for concurrent sampling, default four. Each available worker takes one pathway at a time. Concurrent chains within a pathway share this budget.",
   iter_warmup = "Warmup iterations per chain.", iter_sampling = "Retained iterations per chain.",
   evidence_temperature = "Positive multiplier of the weighted log likelihood; unused by the ordinary target.",
   seed = "Nonnegative random seed for Stan and reproducible initial values.",

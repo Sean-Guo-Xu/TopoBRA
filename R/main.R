@@ -12,7 +12,7 @@
 #' @param chains Number of MCMC chains per pathway.
 #' @param parallel_chains Maximum concurrent chains per pathway. Default 1
 #'   runs all four chains in sequence.
-#' @param cores Total concurrent sampling budget. By default one worker runs
+#' @param cores Total concurrent sampling budget, default 4. Each worker runs
 #'   one pathway at a time. Free workers immediately take the next pathway.
 #'   With explicit chain parallelism each worker reserves parallel_chains slots.
 #' @param output_dir Root directory for combined outputs and per-pathway results.
@@ -40,7 +40,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
                     chains = 4L, parallel_chains = 1L,
                     output_dir = 'topobpa_results', batch = NULL,
                     size_factors = NULL, anchor_gene = NULL, lambda = 0.5,
-                    min_cells_expressed = 5L, seed = 20261204L, cores = 1L, ...) {
+                    min_cells_expressed = 5L, seed = 20261204L, cores = 4L, ...) {
   .pa_need('Matrix')
   for (arg in c('iter_sampling', 'iter_warmup', 'chains', 'parallel_chains', 'seed', 'cores')) {
     value <- get(arg)
@@ -50,8 +50,6 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
       stop(arg, ' must be an integer of at least ', minimum, '.', call. = FALSE)
     }
   }
-  # Preserve calls that explicitly requested concurrent chains before cores existed.
-  if (missing(cores)) cores <- min(chains, parallel_chains)
   cores <- as.integer(cores)
   parallel_chains <- as.integer(min(chains, parallel_chains, cores))
   if (!is.character(output_dir) || length(output_dir) != 1L || is.na(output_dir) || !nzchar(output_dir)) {
