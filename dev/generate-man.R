@@ -111,6 +111,12 @@ for (name in names(references)) {
     if (arg == 'refresh' && name %in% c('download_kegg', 'load_kegg_pathway')) {
       description <- 'Whether to ignore an existing cache and retrieve a fresh KEGG snapshot.'
     }
+    if (arg == 'refresh' && name == 'TopoBPA') {
+      description <- "Iteration interval for each chain's console updates. Set to zero to suppress iteration updates."
+    }
+    if (arg == '...' && name == 'TopoBPA') {
+      description <- 'Additional named arguments to \\code{\\link{fit_pathway_activity}}.'
+    }
     if (arg == 'anchor_gene' && name == 'TopoBPA') {
       description <- 'A common sign anchor, named per-pathway anchor genes, or NULL for automatic per-pathway anchors.'
     }
@@ -128,7 +134,7 @@ for (name in names(references)) {
     c("\\details{The coordinator computes depth on all genes and compiles each required model before launching parallel workers.",
       "With the default sequential chains, cores = 32 fits up to 32 pathways at once. Each free worker takes the next pathway immediately. Results retain input order.",
       "Explicit chain concurrency is capped at the smaller of chains and cores. The number of pathway workers is the smaller of the pathway count and floor(cores / effective parallel chains).",
-      "Worker output is recorded in workers.log for multi-worker runs. The sampling budget does not pin processes to physical cores.}")
+      "For multiple workers, the main console displays the pathway name, chain number, iteration and phase. Percentages include both warmup and sampling for that chain. Worker output is also recorded in workers.log. The sampling budget does not pin processes to physical cores.}")
   } else if (name == "smooth_pathway_scores_knn") {
     c("\\details{The retained fraction of the cell's own score is its UMI count divided by the sum of its UMI count and the arithmetic mean UMI count of its k neighbours.",
       "The remaining fraction is a weighted average of neighbour scores, with weights proportional to inverse Euclidean distance.",

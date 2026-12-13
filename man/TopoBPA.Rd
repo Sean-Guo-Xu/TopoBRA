@@ -6,7 +6,7 @@
 TopoBPA(counts, pathways, iter_sampling = 500L, iter_warmup = 500L, chains = 4L, 
     parallel_chains = 1L, output_dir = "topobpa_results", batch = NULL, size_factors = NULL, 
     anchor_gene = NULL, lambda = 0.5, min_cells_expressed = 5L, seed = 20261204L, cores = 4L, 
-    ...) 
+    refresh = 100L, ...)
 
 }
 \arguments{
@@ -24,11 +24,12 @@ TopoBPA(counts, pathways, iter_sampling = 500L, iter_warmup = 500L, chains = 4L,
   \item{min_cells_expressed}{Minimum number of cells with a positive count for a retained gene.}
   \item{seed}{Nonnegative random seed for Stan and reproducible initial values.}
   \item{cores}{Positive integer budget for concurrent sampling, default four. Each available worker takes one pathway at a time. Concurrent chains within a pathway share this budget.}
-  \item{...}{Additional arguments passed to printing or plotting methods, or unused where indicated.}
+  \item{refresh}{Iteration interval for each chain's console updates. Set to zero to suppress iteration updates.}
+  \item{...}{Additional named arguments to \code{\link{fit_pathway_activity}}.}
 }
 \value{A topobpa_collection list with activity (pathway-by-cell positive Z medians), activity_summary (long posterior intervals), individual fitted pathways, gene weights, diagnostics, settings and output_dir.}
 \details{The coordinator computes depth on all genes and compiles each required model before launching parallel workers.
 With the default sequential chains, cores = 32 fits up to 32 pathways at once. Each free worker takes the next pathway immediately. Results retain input order.
 Explicit chain concurrency is capped at the smaller of chains and cores. The number of pathway workers is the smaller of the pathway count and floor(cores / effective parallel chains).
-Worker output is recorded in workers.log for multi-worker runs. The sampling budget does not pin processes to physical cores.}
+For multiple workers, the main console displays the pathway name, chain number, iteration and phase. Percentages include both warmup and sampling for that chain. Worker output is also recorded in workers.log. The sampling budget does not pin processes to physical cores.}
 \seealso{\code{\link{fit_pathway_activity}}, \code{\link{activity_scores}}}

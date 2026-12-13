@@ -23,6 +23,8 @@
 #' @param lambda PageRank evidence mixing strength for graph inputs.
 #' @param min_cells_expressed Minimum nonzero cells per retained gene.
 #' @param seed Nonnegative seed for reproducible MCMC and initial values.
+#' @param refresh CmdStan iteration interval for per-chain console progress.
+#'   Set to zero to hide iteration updates.
 #' @param ... Additional named arguments to [fit_pathway_activity()], such as
 #'   annotation_db, adapt_delta, cache_dir or save_activity_draws. The automatic
 #'   version selection cannot be overridden through this entry point.
@@ -40,11 +42,12 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
                     chains = 4L, parallel_chains = 1L,
                     output_dir = 'topobpa_results', batch = NULL,
                     size_factors = NULL, anchor_gene = NULL, lambda = 0.5,
-                    min_cells_expressed = 5L, seed = 20261204L, cores = 4L, ...) {
+                    min_cells_expressed = 5L, seed = 20261204L, cores = 4L,
+                    refresh = 100L, ...) {
   .pa_need('Matrix')
-  for (arg in c('iter_sampling', 'iter_warmup', 'chains', 'parallel_chains', 'seed', 'cores')) {
+  for (arg in c('iter_sampling', 'iter_warmup', 'chains', 'parallel_chains', 'seed', 'cores', 'refresh')) {
     value <- get(arg)
-    minimum <- if (arg %in% c('iter_warmup', 'seed')) 0 else 1
+    minimum <- if (arg %in% c('iter_warmup', 'seed', 'refresh')) 0 else 1
     if (!is.numeric(value) || length(value) != 1L || !is.finite(value) ||
         value < minimum || value > .Machine$integer.max || value != as.integer(value)) {
       stop(arg, ' must be an integer of at least ', minimum, '.', call. = FALSE)
@@ -117,7 +120,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
     fit_args <- c(list(pathway_graph = pathways[[i]], counts = counts, version = version,
       output_dir = file.path(output_dir, folder), batch = batch, size_factors = size_factors,
       anchor_gene = anchor, lambda = lambda, min_cells_expressed = min_cells_expressed,
-      seed = seed, chains = chains, parallel_chains = parallel_chains,
+      seed = seed, chains = chains, parallel_chains = parallel_chains, refresh = refresh,
       iter_warmup = iter_warmup, iter_sampling = iter_sampling), extra)
     list(id = id, index = i, total = length(pathways), args = fit_args)
   })

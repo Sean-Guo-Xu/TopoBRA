@@ -7,6 +7,12 @@
 }
 
 .pa_run_pathway <- function(job) {
+  # CmdStanR prints iterations with cat(). Keep the normal workers.log and
+  # copy stdout to a private stream so concurrent chains cannot mix labels.
+  if (!is.null(job$progress_file)) {
+    sink(job$progress_file, split = TRUE)
+    on.exit(sink(), add = TRUE)
+  }
   if (inherits(job$args$pathway_graph, 'topobpa_data')) {
     message('Worker ', Sys.getpid(), ' started pathway ', job$id)
   } else .pa_announce_pathway(job)
@@ -27,7 +33,53 @@
     stop('Pathway ', job$id, ': ', conditionMessage(e), call. = FALSE)
   })
   job$args <- c(list(pathway_graph = prepared), args[!names(args) %in% prep])
+  progress <- attr(x, 'progress')
+  if (!is.null(progress)) {
+    job$progress_file <- progress$files[i]
+    progress$active <- c(progress$active, i)
+  }
   job
+}
+
+# Read only newly written, complete lines. A poll can land between the
+# individual writes of a single cat() call, including on Windows (CRLF).
+.pa_chain_updates <- function(progress) {
+  active <- progress$active
+  sizes <- file.size(progress$files[active])
+  for (k in which(sizes > progress$offset[active])) {
+    i <- active[k]
+    offset <- progress$offset[i]
+    con <- file(progress$files[i], open = 'rb')
+    bytes <- tryCatch({
+      seek(con, offset)
+      readBin(con, 'raw', n = sizes[k] - offset)
+    }, finally = close(con))
+    ends <- which(bytes == as.raw(10L))
+    if (!length(ends)) next
+    last <- ends[length(ends)]
+    progress$offset[i] <- offset + last
+    lines <- strsplit(rawToChar(bytes[seq_len(last)]), '\n', fixed = TRUE, useBytes = TRUE)[[1L]]
+    lines <- grep('^Chain +[0-9]+ +(Iteration:|finished )', lines, value = TRUE, useBytes = TRUE)
+    for (line in lines) {
+      line <- sub('^Chain +([0-9]+) +', paste0('Chain \\1/', progress$chains, ' '), trimws(line))
+      message('[', progress$ids[i], '] ', line)
+    }
+  }
+  invisible(NULL)
+}
+
+# clusterApplyLB normally blocks until a whole pathway returns. Poll while
+# waiting, then let parallel receive the result and dispatch the next job.
+#' @importFrom parallel recvOneData
+#' @export
+recvOneData.topobpa_progress_cluster <- function(cl) {
+  progress <- attr(cl, 'progress')
+  sockets <- lapply(cl, function(node) node$con)
+  while (!any(socketSelect(sockets, timeout = 0.5))) .pa_chain_updates(progress)
+  result <- NextMethod()
+  .pa_chain_updates(progress)
+  progress$active <- setdiff(progress$active, result$value$tag)
+  result
 }
 
 .pa_compile_pathways <- function(jobs) {
@@ -72,8 +124,20 @@
     NULL
   }))
   parallel::clusterCall(cl, .pa_init_models, compiled)
+  queue <- structure(jobs, class = 'topobpa_job_queue')
+  if (jobs[[1L]]$args$refresh > 0L) {
+    progress <- new.env(parent = emptyenv())
+    progress$ids <- vapply(jobs, function(job) job$id, character(1L))
+    progress$chains <- jobs[[1L]]$args$chains
+    progress$files <- tempfile(paste0('topobpa-', seq_along(jobs), '-'))
+    progress$offset <- numeric(length(jobs))
+    progress$active <- integer()
+    on.exit(unlink(progress$files), add = TRUE)
+    attr(queue, 'progress') <- progress
+    attr(cl, 'progress') <- progress
+    class(cl) <- c('topobpa_progress_cluster', class(cl))
+  }
   # One job per dispatch, in input order. The next free worker takes the
   # next job. clusterApplyLB reorders results by job index before returning.
-  parallel::clusterApplyLB(cl, structure(jobs, class = 'topobpa_job_queue'),
-                           .pa_run_pathway)
+  parallel::clusterApplyLB(cl, queue, .pa_run_pathway)
 }

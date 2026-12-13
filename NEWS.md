@@ -1,5 +1,6 @@
 # TopoBPA 0.0.0.9000
 
+* Display per-pathway CmdStan chain progress in the main R console during parallel fits. Use refresh to adjust the iteration interval or set it to zero to hide iteration updates.
 * Add dynamic pathway scheduling with a default budget of four cores. Each worker runs four chains sequentially by default. Explicit parallel_chains shares the sampling budget. Results preserve input order.
 * Add standalone UMI-aware KNN smoothing from ProbScorer in R/knn.R, with Harmony/UMAP inputs and cell-name alignment. Smoothing is optional post-processing of point estimates.
 * Omit zero-row batch initial values when there is only one batch, avoiding dimension loss in CmdStan JSON initialization; retain matrix initialization for multiple batches.
