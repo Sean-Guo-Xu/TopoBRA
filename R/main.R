@@ -14,8 +14,9 @@
 #' @param cores Total sampling budget, default 4. Multi-worker runs dispatch
 #'   individual chains in pathway order.
 #' @param output_dir Default directory for results.RData.
-#' @param output_file Path to the single dataset RData file. A supplied path
-#'   overrides output_dir. Set to NULL for the legacy detailed directory.
+#' @param output_file Path to a single .rds or .RData dataset file. Read .rds
+#'   with readRDS() or load .RData to obtain the named list results. A supplied
+#'   path overrides output_dir. Set to NULL for the legacy detailed directory.
 #' @param batch Optional technical batch labels, one per cell.
 #' @param size_factors Optional positive sequencing-depth factors, one per cell.
 #' @param anchor_gene A common sign-anchor gene or a named vector with one anchor
@@ -107,8 +108,12 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
   compact <- !is.null(output_file)
   if (compact) {
     if (!is.character(output_file) || length(output_file) != 1L || is.na(output_file) ||
-        !grepl('[.]RData$', output_file, ignore.case = TRUE) || dir.exists(output_file)) {
-      stop('output_file must be a path ending in .RData or NULL.', call. = FALSE)
+        dir.exists(output_file)) {
+      stop('output_file must be a single file path or NULL.', call. = FALSE)
+    }
+    output_format <- tolower(tools::file_ext(output_file))
+    if (!output_format %in% c('rds', 'rdata')) {
+      stop('output_file must be a file path ending in .rds or .RData, or NULL.', call. = FALSE)
     }
     for (flag in c('save_fit', 'save_activity_draws')) {
       if (flag %in% names(extra) && !isFALSE(extra[[flag]])) {
@@ -193,7 +198,11 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
     # save must not leave a partial file that a restart would skip.
     staged <- tempfile('.topobpa-', tmpdir = output_dir)
     on.exit(unlink(staged, expand = FALSE), add = TRUE)
-    save(results, file = staged)
+    if (output_format == 'rds') {
+      saveRDS(results, file = staged)
+    } else {
+      save(results, file = staged)
+    }
     if (!file.rename(staged, output_file)) stop('Could not publish ', output_file, '.')
     message('Saved ', length(results), ' pathways to ', output_file)
     return(result)

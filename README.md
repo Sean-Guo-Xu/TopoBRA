@@ -56,7 +56,7 @@ result <- TopoBPA(
   iter_warmup = 1000,
   iter_sampling = 1000,
   refresh = 50,
-  output_file = "results/GSE132465.RData",
+  output_file = "results/GSE132465.rds",
   seed = 20261204
 )
 ```
@@ -88,15 +88,15 @@ fit_diagnostics(result)          # 收敛与采样诊断
 activity_scores(result, scale = "u")  # log 活性及区间
 
 # 以后可直接读取每条通路的打分和参数汇总
-load("results/GSE132465.RData")
+results <- readRDS("results/GSE132465.rds")
 names(results)
 head(results[["hsa04630"]]$scores)
 head(results[["hsa04630"]]$summary)
 ```
 
-每次调用处理一个数据集，所有通路完成后只保存一个 `.RData`。其中的 `results` 按通路命名，每条通路包含带细胞名的 `scores` 向量（Z 的后验中位数）和参数汇总表 `summary`。原始抽样、模型对象和工作日志不保留。多数据集循环时可用 `output_file = file.path("results", paste0(id, ".RData"))`，用 `file.exists()` 跳过已完成的数据集。
+每次调用处理一个数据集，所有通路完成后只保存一个文件。`results` 按通路命名，每条通路包含带细胞名的 `scores` 向量（Z 的后验中位数）和参数汇总表 `summary`。原始抽样、模型对象和工作日志不保留。多数据集循环时可用 `output_file = file.path("results", paste0(id, ".rds"))`，用 `file.exists()` 跳过已完成的数据集。
 
-省略 `output_file` 时，文件保存在 `output_dir` 下，默认为 `topobpa_results/results.RData`。显式设置 `output_file = NULL` 可恢复旧版的详细目录输出。
+文件后缀不区分大小写。`.rds` 用 `readRDS()` 读取，`.RData` 用 `load()` 恢复名为 `results` 的列表。省略 `output_file` 时，默认保存到 `topobpa_results/results.RData`。显式设置 `output_file = NULL` 可恢复旧版的详细目录输出。
 
 先查看 `strict_diagnostic_pass`：未通过时应增加采样并复查 R-hat、ESS、发散等指标。活性是相对转录潜变量，不能直接等同于功能活性或因果效应。
 

@@ -1,6 +1,6 @@
 # TopoBPA 0.0.0.9000
 
-* TopoBPA now saves one RData file per dataset. Each named pathway contains cell scores and a parameter summary. Use output_file = NULL to retain the legacy directory of detailed outputs.
+* TopoBPA now saves one .rds or .RData file per dataset based on the output_file extension. Each named pathway contains cell scores and a parameter summary. Use output_file = NULL to retain the legacy directory of detailed outputs.
 * Display per-pathway CmdStan chain progress in the main R console during parallel fits. Use refresh to adjust the iteration interval or set it to zero to hide iteration updates.
 * Add dynamic pathway scheduling with a default budget of four cores. Each worker runs four chains sequentially by default. Explicit parallel_chains shares the sampling budget. Results preserve input order.
 * Add standalone UMI-aware KNN smoothing from ProbScorer in R/knn.R, with Harmony/UMAP inputs and cell-name alignment. Smoothing is optional post-processing of point estimates.

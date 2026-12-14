@@ -92,6 +92,29 @@ test_that("one dataset file contains only per-pathway scores and parameter summa
   }
 })
 
+test_that("readRDS returns the same named pathway list as load for each dataset", {
+  x <- preparation_fixture()
+  mock_main_fit()
+  paths <- list(net = x$graph, genes = c("A", "B"))
+  out <- tempfile("topobpa-formats-")
+  TopoBPA(x$counts, paths, cores = 1L, output_dir = out)
+  old <- new.env(parent = emptyenv())
+  expect_identical(load(file.path(out, "results.RData"), envir = old), "results")
+  for (ext in c("rds", "RDS")) {
+    dest <- file.path(out, ext, "sample.v1", paste0("GSE-test.", ext))
+    fit <- TopoBPA(x$counts, paths, cores = 1L, output_file = dest)
+    expect_identical(list.files(dirname(dest), all.files = TRUE, no.. = TRUE), basename(dest))
+    expect_identical(fit$output_file, normalizePath(dest, winslash = "/"))
+    results <- readRDS(dest)
+    expect_identical(results, old$results)
+    expect_identical(names(results), names(paths))
+    expect_identical(names(results$net), c("scores", "summary"))
+    expect_identical(results$net$scores, fit$activity["net", ])
+    expect_identical(results$genes$summary, fit$pathways$genes$parameter_summary)
+  }
+  expect_error(TopoBPA(x$counts, paths, output_file = "sample.rds.tmp"), "rds")
+})
+
 test_that("failed fits clean up scratch and preserve the last complete dataset", {
   x <- preparation_fixture()
   out <- tempfile("topobpa-output-")
@@ -111,6 +134,11 @@ test_that("failed fits clean up scratch and preserve the last complete dataset",
   expect_false(dir.exists(work))
   expect_identical(tools::md5sum(dest), before)
   expect_identical(list.files(out, all.files = TRUE, no.. = TRUE), "results.RData")
+  rds <- file.path(out, "previous.rds")
+  saveRDS(results, rds)
+  expect_error(TopoBPA(x$counts, x$graph, output_file = rds), "incomplete chain")
+  expect_identical(readRDS(rds), results)
+  expect_false(dir.exists(work))
   expect_error(TopoBPA(x$counts, x$graph, output_file = "invalid.csv"), "RData")
   expect_error(TopoBPA(x$counts, x$graph, save_activity_draws = TRUE), "output_file")
 })
