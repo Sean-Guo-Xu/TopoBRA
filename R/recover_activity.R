@@ -1,5 +1,5 @@
 # Posterior recovery only. No compilation or sampling occurs in this file.
-.pa_extract <- function(fit, prepared, version, max_treedepth) {
+.pa_extract <- function(fit, prepared, version, max_treedepth, keep_draws = TRUE) {
   variables <- c('u', 'Z', 'beta', 'alpha', 'phi', 'beta_scale',
                  'beta_anchor_raw', 'beta_free_raw', 'log_phi')
   if (prepared$stan_data$B > 1L) variables <- c(variables, 'batch_free')
@@ -56,7 +56,7 @@
     diagnostics$divergences == 0 & diagnostics$max_treedepth_hits == 0
   list(activity = activity, gene_parameters = gene_parameters, parameter_summary = s,
        diagnostics = diagnostics,
-       activity_draws = draws[, grepl('^(u|Z)\\[', colnames(draws)), drop = FALSE])
+       activity_draws = if (keep_draws) draws[, c(u_names, z_names), drop = FALSE])
 }
 
 #' Recover single-cell activity from fitted posterior samples
@@ -102,6 +102,7 @@ recover_activity <- function(model_fit, save_activity_draws = TRUE) {
     stop('Prepared cell/gene metadata do not match the model dimensions.', call. = FALSE)
   }
   settings <- model_fit$settings
+  details <- !isFALSE(settings$save_details)
   if ((!is.null(settings$cells) && !identical(settings$cells, prepared$cells)) ||
       (!is.null(settings$genes) && !identical(settings$genes, prepared$genes))) {
     stop('Prepared cell/gene metadata do not match the fitted settings.', call. = FALSE)
@@ -124,7 +125,9 @@ recover_activity <- function(model_fit, save_activity_draws = TRUE) {
         !is.function(fit$diagnostic_summary)) {
       stop('Each posterior fit needs summary(), draws() and diagnostic_summary() methods.', call. = FALSE)
     }
-    extracted[[v]] <- .pa_extract(fit, prepared, v, max_treedepth)
+    extracted[[v]] <- .pa_extract(fit, prepared, v, max_treedepth,
+                                  keep_draws = details && save_activity_draws)
+    if (!details) next
     folder <- file.path(output_dir, v)
     dir.create(folder, recursive = TRUE, showWarnings = FALSE)
     utils::write.csv(extracted[[v]]$activity, file.path(folder, 'activity.csv'), row.names = FALSE)
@@ -140,6 +143,14 @@ recover_activity <- function(model_fit, save_activity_draws = TRUE) {
   result <- structure(list(activity = activity, gene_parameters = genes,
     gene_weights = prepared$gene_weights, diagnostics = diagnostics, settings = settings,
     output_dir = output_dir), class = c('topobpa_fit', 'list'))
+  if (!details) {
+    # Return the same table formerly written to parameter_summary.csv, at
+    # full precision. Drop live CmdStan fits before processing another pathway.
+    tables <- lapply(extracted, '[[', 'parameter_summary')
+    result$parameter_summary <- if (length(tables) == 1L) tables[[1L]] else tables
+    result$output_dir <- NULL
+    return(result)
+  }
   utils::write.csv(activity, file.path(output_dir, 'activity.csv'), row.names = FALSE)
   utils::write.csv(genes, file.path(output_dir, 'gene_parameters.csv'), row.names = FALSE)
   utils::write.csv(diagnostics, file.path(output_dir, 'diagnostics.csv'), row.names = FALSE)

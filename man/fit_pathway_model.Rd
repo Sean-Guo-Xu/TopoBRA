@@ -3,10 +3,10 @@
 \title{Fit prepared pathway data}
 \description{Sample Stan models using CmdStanR. This stage does not recover posterior activity summaries.}
 \usage{
-fit_pathway_model(prepared, version = c("auto", "weighted", "unweighted", "both"), output_dir = "topobpa_results", 
-    chains = 4L, parallel_chains = 1L, iter_warmup = 500L, iter_sampling = 500L, evidence_temperature = 1, 
-    seed = 20261204L, adapt_delta = 0.95, max_treedepth = 12L, refresh = 100L, cmdstan_path = NULL, 
-    stan_dir = NULL, save_fit = TRUE, cache_dir = NULL) 
+fit_pathway_model(prepared, version = c("auto", "weighted", "unweighted", "both"), output_dir = "topobpa_results",
+    chains = 4L, parallel_chains = 1L, iter_warmup = 500L, iter_sampling = 500L, evidence_temperature = 1,
+    seed = 20261204L, adapt_delta = 0.95, max_treedepth = 12L, refresh = 100L, cmdstan_path = NULL,
+    stan_dir = NULL, save_fit = TRUE, cache_dir = NULL, save_details = TRUE)
 
 }
 \arguments{
@@ -26,6 +26,7 @@ fit_pathway_model(prepared, version = c("auto", "weighted", "unweighted", "both"
   \item{stan_dir}{Optional custom Stan source directory. Installed package sources are used by default.}
   \item{save_fit}{Whether to save each backend fit object.}
   \item{cache_dir}{Writable compiled-model cache; defaults to option TopoBPA.cache_dir or the user package cache.}
+  \item{save_details}{Write pathway files and retain live fits after recovery. Low-level calls still require a directory for CmdStan chain files.}
 }
 \value{A topobpa_model_fit list with raw fits, prepared data, settings and output_dir.}
 \seealso{\code{\link{fit_pathway_activity}}, \code{\link{activity_scores}}}

@@ -10,12 +10,12 @@
 #' @param iter_sampling Retained posterior iterations per chain, excluding warmup.
 #' @param iter_warmup Warmup iterations per chain.
 #' @param chains Number of MCMC chains per pathway.
-#' @param parallel_chains Maximum concurrent chains per pathway. Default 1
-#'   runs all four chains in sequence.
-#' @param cores Total concurrent sampling budget, default 4. Each worker runs
-#'   one pathway at a time. Free workers immediately take the next pathway.
-#'   With explicit chain parallelism each worker reserves parallel_chains slots.
-#' @param output_dir Root directory for combined outputs and per-pathway results.
+#' @param parallel_chains Concurrent chains when fitting one pathway at a time.
+#' @param cores Total sampling budget, default 4. Multi-worker runs dispatch
+#'   individual chains in pathway order.
+#' @param output_dir Default directory for results.RData.
+#' @param output_file Path to the single dataset RData file. A supplied path
+#'   overrides output_dir. Set to NULL for the legacy detailed directory.
 #' @param batch Optional technical batch labels, one per cell.
 #' @param size_factors Optional positive sequencing-depth factors, one per cell.
 #' @param anchor_gene A common sign-anchor gene or a named vector with one anchor
@@ -43,7 +43,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
                     output_dir = 'topobpa_results', batch = NULL,
                     size_factors = NULL, anchor_gene = NULL, lambda = 0.5,
                     min_cells_expressed = 5L, seed = 20261204L, cores = 4L,
-                    refresh = 100L, ...) {
+                    refresh = 100L, output_file = file.path(output_dir, 'results.RData'), ...) {
   .pa_need('Matrix')
   for (arg in c('iter_sampling', 'iter_warmup', 'chains', 'parallel_chains', 'seed', 'cores', 'refresh')) {
     value <- get(arg)
@@ -95,7 +95,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
   extra <- list(...)
   protected <- c('version', 'pathway_graph', 'counts', 'output_dir', 'batch',
     'size_factors', 'anchor_gene', 'lambda', 'min_cells_expressed', 'seed',
-    'chains', 'parallel_chains', 'iter_warmup', 'iter_sampling')
+    'chains', 'parallel_chains', 'iter_warmup', 'iter_sampling', 'save_details')
   if (length(extra) && (is.null(names(extra)) || any(!nzchar(names(extra))) || anyDuplicated(names(extra)))) {
     stop('Additional fitting arguments must have unique names.', call. = FALSE)
   }
@@ -104,6 +104,21 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
   }
   unknown <- setdiff(names(extra), names(formals(fit_pathway_activity)))
   if (length(unknown)) stop('Unknown fitting arguments: ', paste(unknown, collapse = ', '), call. = FALSE)
+  compact <- !is.null(output_file)
+  if (compact) {
+    if (!is.character(output_file) || length(output_file) != 1L || is.na(output_file) ||
+        !grepl('[.]RData$', output_file, ignore.case = TRUE) || dir.exists(output_file)) {
+      stop('output_file must be a path ending in .RData or NULL.', call. = FALSE)
+    }
+    for (flag in c('save_fit', 'save_activity_draws')) {
+      if (flag %in% names(extra) && !isFALSE(extra[[flag]])) {
+        stop('Use output_file = NULL for detailed output with ', flag, '.', call. = FALSE)
+      }
+      extra[[flag]] <- FALSE
+    }
+    extra$save_details <- FALSE
+    output_dir <- dirname(output_file)
+  }
   counts <- .pa_counts(counts)
   # Compute default depth once on ALL expression genes, shared across pathways.
   if (is.null(size_factors)) size_factors <- .pa_col_sums(counts)
@@ -111,6 +126,13 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
     stop('Could not create output_dir.', call. = FALSE)
   }
   output_dir <- normalizePath(output_dir, winslash = '/', mustWork = TRUE)
+  work_dir <- output_dir
+  if (compact) {
+    output_file <- file.path(output_dir, basename(output_file))
+    work_dir <- tempfile('topobpa-')
+    if (!dir.create(work_dir)) stop('Could not create a temporary sampling directory.')
+    on.exit(unlink(work_dir, recursive = TRUE, expand = FALSE), add = TRUE)
+  }
   workers <- min(length(pathways), cores %/% parallel_chains)
   jobs <- lapply(seq_along(pathways), function(i) {
     id <- ids[i]
@@ -118,7 +140,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
     anchor <- if (is.null(anchor_gene)) NULL else if (is.null(names(anchor_gene))) anchor_gene else unname(anchor_gene[[id]])
     folder <- paste0(sprintf('%03d_', i), gsub('[^[:alnum:]_.-]', '_', id))
     fit_args <- c(list(pathway_graph = pathways[[i]], counts = counts, version = version,
-      output_dir = file.path(output_dir, folder), batch = batch, size_factors = size_factors,
+      output_dir = file.path(work_dir, folder), batch = batch, size_factors = size_factors,
       anchor_gene = anchor, lambda = lambda, min_cells_expressed = min_cells_expressed,
       seed = seed, chains = chains, parallel_chains = parallel_chains, refresh = refresh,
       iter_warmup = iter_warmup, iter_sampling = iter_sampling), extra)
@@ -158,7 +180,24 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
     diagnostics = diagnostics, settings = list(iter_sampling = iter_sampling,
       iter_warmup = iter_warmup, chains = chains, parallel_chains = parallel_chains,
       cores = cores, pathway_workers = workers, seed = seed, model_selection = 'input type'),
-    output_dir = output_dir), class = c('topobpa_collection', 'list'))
+    output_dir = output_dir, output_file = output_file), class = c('topobpa_collection', 'list'))
+  if (compact) {
+    results <- lapply(ids, function(id) {
+      tab <- fitted[[id]]$parameter_summary
+      if (!is.data.frame(tab) || !nrow(tab)) stop('Missing parameter summary for ', id, '.')
+      list(scores = stats::setNames(as.numeric(activity[id, ]), colnames(activity)),
+           summary = tab)
+    })
+    names(results) <- ids
+    # Publish only a completely written dataset. A failed fit or interrupted
+    # save must not leave a partial file that a restart would skip.
+    staged <- tempfile('.topobpa-', tmpdir = output_dir)
+    on.exit(unlink(staged, expand = FALSE), add = TRUE)
+    save(results, file = staged)
+    if (!file.rename(staged, output_file)) stop('Could not publish ', output_file, '.')
+    message('Saved ', length(results), ' pathways to ', output_file)
+    return(result)
+  }
   utils::write.csv(activity, file.path(output_dir, 'activity.csv'), row.names = TRUE)
   utils::write.csv(summaries, file.path(output_dir, 'activity_summary.csv'), row.names = FALSE)
   utils::write.csv(diagnostics, file.path(output_dir, 'diagnostics.csv'), row.names = FALSE)
@@ -191,7 +230,7 @@ fit_pathway_activity <- function(pathway_graph, counts = NULL, batch = NULL, siz
     beta_scale_prior = 1, batch_prior_sd = 0.5,
     log_phi_prior_mean = log(5), log_phi_prior_sd = 1.5,
     cmdstan_path = NULL, stan_dir = NULL, save_fit = TRUE,
-    save_activity_draws = TRUE, cache_dir = NULL) {
+    save_activity_draws = TRUE, cache_dir = NULL, save_details = TRUE) {
   version <- match.arg(version)
   if (inherits(pathway_graph, 'topobpa_data')) {
     if (!is.null(counts)) stop('Omit counts when supplying prepared topobpa_data.')
@@ -207,6 +246,6 @@ fit_pathway_activity <- function(pathway_graph, counts = NULL, batch = NULL, siz
     iter_sampling = iter_sampling, evidence_temperature = evidence_temperature,
     seed = seed, adapt_delta = adapt_delta, max_treedepth = max_treedepth,
     refresh = refresh, cmdstan_path = cmdstan_path, stan_dir = stan_dir,
-    save_fit = save_fit, cache_dir = cache_dir)
+    save_fit = save_fit, cache_dir = cache_dir, save_details = save_details)
   recover_activity(sampled, save_activity_draws = save_activity_draws)
 }

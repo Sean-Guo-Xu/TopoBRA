@@ -83,6 +83,16 @@
   fit_args$save_fit <- FALSE
   plan <- do.call(fit_pathway_model, c(list(prepared = args$pathway_graph), fit_args))
   spec <- plan$fits[[version]]
+  if (isFALSE(plan$settings$save_details)) {
+    # Keep only the fields recovery needs until all chains are available.
+    # Counts, graph and dense Stan inputs can be large across many pathways.
+    keep <- c('cells', 'genes', 'gene_weights')
+    info <- structure(plan$prepared[keep], class = 'topobpa_data')
+    info$stan_data <- plan$prepared$stan_data[c('B', 'C', 'G')]
+    plan$prepared <- info
+  } else {
+    plan$prepared <- NULL
+  }
   # All chains share this immutable input. Never send a full count matrix
   # once per chain or compute chain 1's initialization repeatedly.
   input <- tempfile('topobpa-data-', fileext = '.json')
@@ -90,7 +100,7 @@
   spec$data <- input
   spec$chains <- spec$parallel_chains <- 1L
   spec['diagnostics'] <- list(NULL)  # diagnose the complete set of chains
-  plan$prepared <- plan$fits <- NULL
+  plan$fits <- NULL
   list(spec = spec, model_fit = plan, save_fit = !isFALSE(args$save_fit),
        save_draws = !isFALSE(args$save_activity_draws))
 }
@@ -203,7 +213,9 @@ recvOneData.topobpa_progress_cluster <- function(cl) {
   v <- model_fit$settings$version
   if (length(files) != model_fit$settings$chains || anyDuplicated(files) ||
       !all(file.exists(files))) stop('Missing or duplicate chain files.')
-  model_fit$prepared <- readRDS(file.path(model_fit$output_dir, 'prepared_inputs.rds'))
+  if (is.null(model_fit$prepared)) {
+    model_fit$prepared <- readRDS(file.path(model_fit$output_dir, 'prepared_inputs.rds'))
+  }
   fit <- cmdstanr::as_cmdstan_fit(files)
   shape <- dim(fit$draws(variables = 'Z', format = 'draws_array'))
   if (shape[1L] != model_fit$settings$iter_sampling || shape[2L] != length(files)) {

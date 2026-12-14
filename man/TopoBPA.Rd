@@ -3,10 +3,10 @@
 \title{Infer pathway activities with automatic model selection}
 \description{Run data preparation, model fitting and posterior activity recovery for one pathway or a mixed KEGG list. Igraph inputs use the weighted model and gene vectors use the ordinary model.}
 \usage{
-TopoBPA(counts, pathways, iter_sampling = 500L, iter_warmup = 500L, chains = 4L, 
-    parallel_chains = 1L, output_dir = "topobpa_results", batch = NULL, size_factors = NULL, 
-    anchor_gene = NULL, lambda = 0.5, min_cells_expressed = 5L, seed = 20261204L, cores = 4L, 
-    refresh = 100L, ...)
+TopoBPA(counts, pathways, iter_sampling = 500L, iter_warmup = 500L, chains = 4L,
+    parallel_chains = 1L, output_dir = "topobpa_results", batch = NULL, size_factors = NULL,
+    anchor_gene = NULL, lambda = 0.5, min_cells_expressed = 5L, seed = 20261204L, cores = 4L,
+    refresh = 100L, output_file = file.path(output_dir, "results.RData"), ...)
 
 }
 \arguments{
@@ -15,21 +15,22 @@ TopoBPA(counts, pathways, iter_sampling = 500L, iter_warmup = 500L, chains = 4L,
   \item{iter_sampling}{Retained iterations per chain.}
   \item{iter_warmup}{Warmup iterations per chain.}
   \item{chains}{Number of MCMC chains per pathway. Defaults to four.}
-  \item{parallel_chains}{Maximum concurrent chains per pathway. Defaults to one, so the chains run sequentially.}
-  \item{output_dir}{Directory for summaries, posterior draws, and chain outputs.}
+  \item{parallel_chains}{Concurrent chains when fitting one pathway at a time.}
+  \item{output_dir}{Default directory for results.RData.}
   \item{batch}{Optional technical batch labels, one per cell; named vectors are aligned to cell IDs.}
   \item{size_factors}{Optional positive depth factors from the full expression matrix. Relative values are geometrically normalized.}
   \item{anchor_gene}{A common sign anchor, named per-pathway anchor genes, or NULL for automatic per-pathway anchors.}
   \item{lambda}{PageRank mixing strength in [0,1]. A value of zero gives equal likelihood weights.}
   \item{min_cells_expressed}{Minimum number of cells with a positive count for a retained gene.}
   \item{seed}{Nonnegative random seed for Stan and reproducible initial values.}
-  \item{cores}{Positive integer budget for concurrent sampling, default four. Each available worker takes one pathway at a time. Concurrent chains within a pathway share this budget.}
+  \item{cores}{Total concurrent sampling budget. Defaults to four.}
   \item{refresh}{Iteration interval for each chain's console updates. Set to zero to suppress iteration updates.}
+  \item{output_file}{Path of the dataset .RData file. An explicit path overrides output_dir. Use NULL for the detailed output directory.}
   \item{...}{Additional named arguments to \code{\link{fit_pathway_activity}}.}
 }
-\value{A topobpa_collection list with activity (pathway-by-cell positive Z medians), activity_summary (long posterior intervals), individual fitted pathways, gene weights, diagnostics, settings and output_dir.}
+\value{A topobpa_collection with activity, activity_summary, pathways, gene weights, diagnostics, settings, output_dir and output_file. By default the collection contains summaries without raw fits.}
 \details{The coordinator computes depth on all genes and compiles each required model before launching parallel workers.
-With the default sequential chains, cores = 32 fits up to 32 pathways at once. Each free worker takes the next pathway immediately. Results retain input order.
-Explicit chain concurrency is capped at the smaller of chains and cores. The number of pathway workers is the smaller of the pathway count and floor(cores / effective parallel chains).
-For multiple workers, the main console displays the pathway name, chain number, iteration and phase. Percentages include both warmup and sampling for that chain. Worker output is also recorded in workers.log. The sampling budget does not pin processes to physical cores.}
+Multiple workers take individual chains in pathway order. Console progress identifies each pathway and chain.
+After all pathways finish, the default output is a single file containing a named list called \code{results}. Each pathway has \code{scores} (posterior medians of Z named by cell) and \code{summary} (parameter summaries with intervals and diagnostics).
+Sampling files are temporary. For legacy CSV, RDS and chain files, set \code{output_file = NULL}. This is also required to explicitly enable save_fit or save_activity_draws.}
 \seealso{\code{\link{fit_pathway_activity}}, \code{\link{activity_scores}}}

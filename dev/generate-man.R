@@ -29,6 +29,8 @@ common <- c(
   log_phi_prior_sd = "Positive standard deviation of the log NB2 dispersion prior.",
   version = "Model versions: auto (input type), both, weighted, or unweighted when fitting; optional versions to select when extracting or plotting.",
   output_dir = "Directory for summaries, posterior draws, and chain outputs.",
+  output_file = "Path of the dataset .RData file. An explicit path overrides output_dir. Use NULL for the detailed output directory.",
+  save_details = "Write pathway files and retain live fits after recovery. Low-level calls still require a directory for CmdStan chain files.",
   chains = "Number of MCMC chains per pathway. Defaults to four.",
   parallel_chains = "Maximum concurrent chains per pathway. Defaults to one, so the chains run sequentially.",
   cores = "Positive integer budget for concurrent sampling, default four. Each available worker takes one pathway at a time. Concurrent chains within a pathway share this budget.",
@@ -75,10 +77,10 @@ references <- list(
   load_kegg_pathway = c("Load one KEGG pathway", "Retrieve one element using the same KEGG download and cache contract.", "An igraph gene network or character gene-name vector."),
   compute_gene_weights = c("Compute full-network gene PageRank", "Compute PageRank on the complete pathway before expression intersection.", "A data frame with graph_gene and page_rank columns."),
   prepare_pathway_data = c("Prepare a pathway and raw counts for Stan", "Validate counts, map gene IDs, filter overlap, and prepare shared inputs for both models.", "A topobpa_data list containing Stan data, counts, weights, mappings, gene and cell IDs, and depth factors."),
-  TopoBPA = c("Infer pathway activities with automatic model selection", "Run data preparation, model fitting and posterior activity recovery for one pathway or a mixed KEGG list. Igraph inputs use the weighted model and gene vectors use the ordinary model.", "A topobpa_collection list with activity (pathway-by-cell positive Z medians), activity_summary (long posterior intervals), individual fitted pathways, gene weights, diagnostics, settings and output_dir."),
+  TopoBPA = c("Infer pathway activities with automatic model selection", "Run data preparation, model fitting and posterior activity recovery for one pathway or a mixed KEGG list. Igraph inputs use the weighted model and gene vectors use the ordinary model.", "A topobpa_collection with activity, activity_summary, pathways, gene weights, diagnostics, settings, output_dir and output_file. By default the collection contains summaries without raw fits."),
   fit_pathway_model = c("Fit prepared pathway data", "Sample Stan models using CmdStanR. This stage does not recover posterior activity summaries.", "A topobpa_model_fit list with raw fits, prepared data, settings and output_dir."),
-  recover_activity = c("Recover posterior single-cell activity", "Summarize already fitted posterior draws without compilation or sampling. Z is summarized after exponentiating each u draw.", "A topobpa_fit containing cell activity summaries, gene parameters, weights, diagnostics and settings. CSV summaries and posterior activity draws are written to the fitting output directory."),
-  fit_pathway_activity = c("Fit Bayesian single-cell pathway activity models", "Fit an ordinary NB2 latent-factor model, a PageRank-weighted generalized posterior, or both.", "A topobpa_fit list containing activity, gene_parameters, gene_weights, diagnostics, settings, output_dir, and live backend fits. A result.rds without live fits is also saved."),
+  recover_activity = c("Recover posterior single-cell activity", "Summarize already fitted posterior draws without compilation or sampling. Z is summarized after exponentiating each u draw.", "A topobpa_fit containing cell activity summaries, gene parameters, weights, diagnostics and settings. When save_details was FALSE, parameter_summary is returned in memory and the raw fit is released."),
+  fit_pathway_activity = c("Fit Bayesian single-cell pathway activity models", "Fit an ordinary NB2 latent-factor model, a PageRank-weighted generalized posterior, or both.", "A topobpa_fit containing activity, gene_parameters, gene_weights, diagnostics and settings. Detailed mode retains live fits and writes result.rds. Otherwise the result includes parameter_summary."),
   activity_scores = c("Extract posterior pathway activity", "Extract positive or log-scale activity, intervals, and cell diagnostics without recomputing posterior means.", "A long data frame, or a numeric version-by-cell matrix of point estimates."),
   pathway_weights = c("Extract gene weights", "Inspect the exact gene weights retained during preparation and fitting.", "A gene-level data frame of PageRank and likelihood weights."),
   fit_diagnostics = c("Extract sampling diagnostics", "Inspect per-version divergences, tree depth, E-BFMI, R-hat, and effective sample sizes.", "A per-version diagnostic data frame."),
@@ -108,6 +110,9 @@ for (name in names(references)) {
     if (arg == 'counts' && name == 'TopoBPA') {
       description <- 'Required nonnegative integer raw expression matrix, genes in rows and cells in columns.'
     }
+    if (name == 'TopoBPA' && arg == 'output_dir') description <- 'Default directory for results.RData.'
+    if (name == 'TopoBPA' && arg == 'cores') description <- 'Total concurrent sampling budget. Defaults to four.'
+    if (name == 'TopoBPA' && arg == 'parallel_chains') description <- 'Concurrent chains when fitting one pathway at a time.'
     if (arg == 'refresh' && name %in% c('download_kegg', 'load_kegg_pathway')) {
       description <- 'Whether to ignore an existing cache and retrieve a fresh KEGG snapshot.'
     }
@@ -132,9 +137,9 @@ for (name in names(references)) {
       "This is relative transcriptional activity, not a direct functional or causal measurement.}")
   } else if (name == "TopoBPA") {
     c("\\details{The coordinator computes depth on all genes and compiles each required model before launching parallel workers.",
-      "With the default sequential chains, cores = 32 fits up to 32 pathways at once. Each free worker takes the next pathway immediately. Results retain input order.",
-      "Explicit chain concurrency is capped at the smaller of chains and cores. The number of pathway workers is the smaller of the pathway count and floor(cores / effective parallel chains).",
-      "For multiple workers, the main console displays the pathway name, chain number, iteration and phase. Percentages include both warmup and sampling for that chain. Worker output is also recorded in workers.log. The sampling budget does not pin processes to physical cores.}")
+      "Multiple workers take individual chains in pathway order. Console progress identifies each pathway and chain.",
+      "After all pathways finish, the default output is a single file containing a named list called \\code{results}. Each pathway has \\code{scores} (posterior medians of Z named by cell) and \\code{summary} (parameter summaries with intervals and diagnostics).",
+      "Sampling files are temporary. For legacy CSV, RDS and chain files, set \\code{output_file = NULL}. This is also required to explicitly enable save_fit or save_activity_draws.}")
   } else if (name == "smooth_pathway_scores_knn") {
     c("\\details{The retained fraction of the cell's own score is its UMI count divided by the sum of its UMI count and the arithmetic mean UMI count of its k neighbours.",
       "The remaining fraction is a weighted average of neighbour scores, with weights proportional to inverse Euclidean distance.",

@@ -65,6 +65,9 @@
 #' @param stan_dir Optional directory of model sources; installed package sources
 #'   are used by default.
 #' @param save_fit Whether to save each CmdStanMCMC object in its model directory.
+#' @param save_details Write detailed pathway files and retain live fits after
+#'   recovery. TopoBPA disables this for single-file output. Low-level calls
+#'   still need an output directory for CmdStan's chain files.
 #' @param cache_dir Writable compiled-model cache, or `NULL` for the package cache.
 #' @return A `topobpa_model_fit` list with raw `fits`, `prepared` data, `settings`,
 #'   and `output_dir`. It does not contain recovered posterior activity summaries.
@@ -79,7 +82,8 @@ fit_pathway_model <- function(prepared, version = c('auto', 'weighted', 'unweigh
     output_dir = 'topobpa_results', chains = 4L, parallel_chains = 1L,
     iter_warmup = 500L, iter_sampling = 500L, evidence_temperature = 1,
     seed = 20261204L, adapt_delta = 0.95, max_treedepth = 12L, refresh = 100L,
-    cmdstan_path = NULL, stan_dir = NULL, save_fit = TRUE, cache_dir = NULL) {
+    cmdstan_path = NULL, stan_dir = NULL, save_fit = TRUE, cache_dir = NULL,
+    save_details = TRUE) {
   if (!inherits(prepared, 'topobpa_data') || !is.list(prepared) ||
       !all(c('stan_data', 'counts', 'cells', 'genes', 'gene_weights') %in% names(prepared))) {
     stop('prepared must be a topobpa_data object from prepare_pathway_data().', call. = FALSE)
@@ -126,6 +130,7 @@ fit_pathway_model <- function(prepared, version = c('auto', 'weighted', 'unweigh
     stop('output_dir must be one directory path.')
   }
   if (!is.logical(save_fit) || length(save_fit) != 1L || is.na(save_fit)) stop('save_fit must be TRUE or FALSE.')
+  if (!isTRUE(save_details) && !isFALSE(save_details)) stop('save_details must be TRUE or FALSE.')
   .pa_need(c('cmdstanr', 'posterior'))
   if (!is.null(cmdstan_path)) {
     previous_cmdstan_path <- tryCatch(cmdstanr::cmdstan_path(), error = function(e) NULL)
@@ -134,10 +139,12 @@ fit_pathway_model <- function(prepared, version = c('auto', 'weighted', 'unweigh
   }
   dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
   output_dir <- normalizePath(output_dir, winslash = '/', mustWork = TRUE)
-  utils::write.csv(prepared$gene_weights, file.path(output_dir, 'gene_weights.csv'), row.names = FALSE)
-  utils::write.csv(prepared$graph_weights, file.path(output_dir, 'graph_node_pagerank.csv'), row.names = FALSE)
-  utils::write.csv(prepared$gene_mapping, file.path(output_dir, 'gene_id_mapping.csv'), row.names = FALSE)
-  saveRDS(prepared, file.path(output_dir, 'prepared_inputs.rds'))
+  if (save_details) {
+    utils::write.csv(prepared$gene_weights, file.path(output_dir, 'gene_weights.csv'), row.names = FALSE)
+    utils::write.csv(prepared$graph_weights, file.path(output_dir, 'graph_node_pagerank.csv'), row.names = FALSE)
+    utils::write.csv(prepared$gene_mapping, file.path(output_dir, 'gene_id_mapping.csv'), row.names = FALSE)
+    saveRDS(prepared, file.path(output_dir, 'prepared_inputs.rds'))
+  }
   versions <- if (version == 'both') c('unweighted', 'weighted') else version
   fits <- stats::setNames(vector('list', length(versions)), versions)
   inits <- .pa_initial_values(prepared, chains, seed)
@@ -158,7 +165,7 @@ fit_pathway_model <- function(prepared, version = c('auto', 'weighted', 'unweigh
       seed = seed, chains = chains, parallel_chains = parallel_chains,
       iter_warmup = iter_warmup, iter_sampling = iter_sampling, adapt_delta = adapt_delta,
       max_treedepth = max_treedepth, refresh = refresh)
-    if (save_fit) fits[[v]]$save_object(file.path(folder, 'fit.rds'))
+    if (save_details && save_fit) fits[[v]]$save_object(file.path(folder, 'fit.rds'))
   }
   settings <- list(version = version, requested_version = requested_version,
     lambda = prepared$lambda, evidence_temperature = evidence_temperature,
@@ -170,7 +177,10 @@ fit_pathway_model <- function(prepared, version = c('auto', 'weighted', 'unweigh
     input_type = prepared$input_type, alpha_prior_center = prepared$alpha_center_source,
     cmdstan_version = .pa_cmdstan_version(),
     note = 'Z is relative latent transcriptional activity; weighted intervals are generalized-posterior intervals, not automatically calibrated functional-activity probabilities.')
-  utils::capture.output(utils::sessionInfo(), file = file.path(output_dir, 'sessionInfo.txt'))
+  settings$save_details <- save_details
+  if (save_details) {
+    utils::capture.output(utils::sessionInfo(), file = file.path(output_dir, 'sessionInfo.txt'))
+  }
   structure(list(fits = fits, prepared = prepared, settings = settings, output_dir = output_dir),
             class = c('topobpa_model_fit', 'list'))
 }

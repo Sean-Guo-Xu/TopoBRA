@@ -56,23 +56,23 @@ result <- TopoBPA(
   iter_warmup = 1000,
   iter_sampling = 1000,
   refresh = 50,
-  output_dir = "topobpa_results",
+  output_file = "results/GSE132465.RData",
   seed = 20261204
 )
 ```
 
-省略 `cores` 时默认使用 4 核，最多同时拟合 4 条通路。上例只有 3 条通路，因此启动 3 个工作进程。每条通路默认依次跑完 4 条链，预热和正式采样次数均按每条链计算。需要单核运行时设置 `cores = 1`。
+默认使用 4 核，每条通路跑 4 条链。预热和采样次数按每条链计算。需要单核运行时设置 `cores = 1`。
 
-如果有 32 个可用核心和大量通路，只需把上例改成 `cores = 32`。最多 32 个工作进程各跑一条通路，谁先完成就领取下一条，结果仍按输入顺序排列。通路少于 32 条时只启动所需的进程。首次运行会先编译所需的 Stan 模型。
+多进程运行时，链按通路顺序排队。设置 `cores = 8` 时，前两条通路先各跑 4 条链，最先空闲的进程接着跑第 3 条通路的第 1 条链。结果仍按输入顺序排列。首次运行会先编译所需的 Stan 模型。
 
-多进程拟合时，R 控制台会显示各通路的链进度，输出目录中的 `workers.log` 仍保留完整日志。`refresh = 50` 表示每条链约每 50 次迭代报告一次，默认间隔为 100，设为 0 关闭迭代提示。百分比按单条链的预热和采样总次数计算。
+R 控制台会显示拟合进度。`refresh = 50` 表示每条链约每 50 次迭代报告一次，默认间隔为 100，设为 0 关闭迭代提示。百分比按单条链的预热和采样总次数计算。
 
 ```text
 [hsa04630] Chain 1/4 Iteration:  500 / 2000 [ 25%]  (Warmup)
 [hsa04010] Chain 2/4 Iteration: 1500 / 2000 [ 75%]  (Sampling)
 ```
 
-如需在同一条通路内并行跑链，可显式设 `parallel_chains`。例如 `cores = 32, parallel_chains = 4` 最多同时拟合 8 条通路。只传 `parallel_chains = 4` 仍按原用法逐条通路运行。每个进程都会占用内存，大数据可先从较小的 `cores` 开始。
+单条通路可显式设 `parallel_chains = 4` 并行跑链。每个进程都会占用内存，大数据可先从较小的 `cores` 开始。
 
 - 有技术批次时传入 `batch`，按表达矩阵列顺序排列；不要把处理组别当成技术批次。
 - 默认自动选择正载荷锚定基因；也可用 `anchor_gene` 指定。它用于固定活性方向，不代表功能激活方向已经验证。
@@ -83,15 +83,20 @@ result <- TopoBPA(
 ```r
 result$activity                  # 通路 × 细胞；正值活性 Z 的后验中位数
 result$activity_summary          # 每个细胞的活性与后验区间
-result$settings$pathway_workers  # 实际使用的通路工作进程数
+result$output_file               # 本次保存的文件路径
 fit_diagnostics(result)          # 收敛与采样诊断
 activity_scores(result, scale = "u")  # log 活性及区间
 
-# 拟合结束后可直接读取，无需重新采样。
-result <- readRDS("topobpa_results/result.rds")
+# 以后可直接读取每条通路的打分和参数汇总
+load("results/GSE132465.RData")
+names(results)
+head(results[["hsa04630"]]$scores)
+head(results[["hsa04630"]]$summary)
 ```
 
-输出目录自动保存 `result.rds`、`activity.csv`、`activity_summary.csv` 和 `diagnostics.csv`；各通路子目录保存基因权重、参数和后验抽样。
+每次调用处理一个数据集，所有通路完成后只保存一个 `.RData`。其中的 `results` 按通路命名，每条通路包含带细胞名的 `scores` 向量（Z 的后验中位数）和参数汇总表 `summary`。原始抽样、模型对象和工作日志不保留。多数据集循环时可用 `output_file = file.path("results", paste0(id, ".RData"))`，用 `file.exists()` 跳过已完成的数据集。
+
+省略 `output_file` 时，文件保存在 `output_dir` 下，默认为 `topobpa_results/results.RData`。显式设置 `output_file = NULL` 可恢复旧版的详细目录输出。
 
 先查看 `strict_diagnostic_pass`：未通过时应增加采样并复查 R-hat、ESS、发散等指标。活性是相对转录潜变量，不能直接等同于功能活性或因果效应。
 
@@ -110,7 +115,6 @@ smoothed <- smooth_pathway_scores_knn(
   umi = umi,
   k = 15
 )
-write.csv(smoothed, "topobpa_results/activity_knn.csv")
 
 # 使用已有 Harmony 坐标时，改用 harmony_embeddings 参数：
 # harmony <- readRDS("harmony_embeddings.rds")

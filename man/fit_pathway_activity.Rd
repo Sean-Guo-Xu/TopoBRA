@@ -3,15 +3,15 @@
 \title{Fit Bayesian single-cell pathway activity models}
 \description{Fit an ordinary NB2 latent-factor model, a PageRank-weighted generalized posterior, or both.}
 \usage{
-fit_pathway_activity(pathway_graph, counts = NULL, batch = NULL, size_factors = NULL, version = c("auto", 
-    "weighted", "unweighted", "both"), gene_id_map = NULL, annotation_db = NULL, anchor_gene = NULL, 
-    output_dir = "topobpa_results", chains = 4L, parallel_chains = 1L, iter_warmup = 500L, 
-    iter_sampling = 500L, lambda = 0.5, evidence_temperature = 1, seed = 20261204L, 
-    adapt_delta = 0.95, max_treedepth = 12L, refresh = 100L, min_cells_expressed = 5L, 
-    min_genes = 2L, damping = 0.85, max_dense_elements = 5e+07, alpha_prior_mean = NULL, 
-    alpha_prior_sd = 2.5, beta_scale_prior = 1, batch_prior_sd = 0.5, log_phi_prior_mean = log(5), 
-    log_phi_prior_sd = 1.5, cmdstan_path = NULL, stan_dir = NULL, save_fit = TRUE, 
-    save_activity_draws = TRUE, cache_dir = NULL) 
+fit_pathway_activity(pathway_graph, counts = NULL, batch = NULL, size_factors = NULL, version = c("auto",
+    "weighted", "unweighted", "both"), gene_id_map = NULL, annotation_db = NULL, anchor_gene = NULL,
+    output_dir = "topobpa_results", chains = 4L, parallel_chains = 1L, iter_warmup = 500L,
+    iter_sampling = 500L, lambda = 0.5, evidence_temperature = 1, seed = 20261204L,
+    adapt_delta = 0.95, max_treedepth = 12L, refresh = 100L, min_cells_expressed = 5L,
+    min_genes = 2L, damping = 0.85, max_dense_elements = 5e+07, alpha_prior_mean = NULL,
+    alpha_prior_sd = 2.5, beta_scale_prior = 1, batch_prior_sd = 0.5, log_phi_prior_mean = log(5),
+    log_phi_prior_sd = 1.5, cmdstan_path = NULL, stan_dir = NULL, save_fit = TRUE,
+    save_activity_draws = TRUE, cache_dir = NULL, save_details = TRUE)
 
 }
 \arguments{
@@ -49,8 +49,9 @@ fit_pathway_activity(pathway_graph, counts = NULL, batch = NULL, size_factors = 
   \item{save_fit}{Whether to save each backend fit object.}
   \item{save_activity_draws}{Whether to save raw per-cell posterior activity draws.}
   \item{cache_dir}{Writable compiled-model cache; defaults to option TopoBPA.cache_dir or the user package cache.}
+  \item{save_details}{Write pathway files and retain live fits after recovery. Low-level calls still require a directory for CmdStan chain files.}
 }
-\value{A topobpa_fit list containing activity, gene_parameters, gene_weights, diagnostics, settings, output_dir, and live backend fits. A result.rds without live fits is also saved.}
+\value{A topobpa_fit containing activity, gene_parameters, gene_weights, diagnostics and settings. Detailed mode retains live fits and writes result.rds. Otherwise the result includes parameter_summary.}
 \details{The log activity u has a standard normal reference prior and Z = exp(u).
 Gene loadings are signed, with one positive anchor. NB2 has variance mu + mu squared / phi.
 PageRank is computed on the full graph, then ID mapping and expression filtering are applied.

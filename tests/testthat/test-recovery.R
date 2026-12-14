@@ -205,6 +205,14 @@ test_that("all four workflow scripts compose with automatic graph and gene-set r
   expected_upper <- unname(apply(z, 2L, stats::quantile, probs = 0.975))
   expect_equal(long$lower95, rep(expected_lower, 2L))
   expect_equal(long$upper95, rep(expected_upper, 2L))
-  saved <- readRDS(file.path(output_dir, "result.rds"))
-  expect_identical(activity_scores(saved, format = "matrix"), result$activity)
+  expect_identical(list.files(output_dir, all.files = TRUE, no.. = TRUE), "results.RData")
+  saved <- new.env(parent = emptyenv())
+  expect_identical(load(file.path(output_dir, "results.RData"), envir = saved), "results")
+  for (id in names(result$pathways)) {
+    expect_null(result$pathways[[id]]$fits)
+    expect_identical(saved$results[[id]]$scores, result$activity[id, ])
+    s <- saved$results[[id]]$summary
+    expect_true(all(c("variable", "median", "lower95", "upper95", "rhat", "ess_bulk") %in% names(s)))
+    expect_equal(s$median[match(paste0("Z[", 1:2, "]"), s$variable)], expected_medians)
+  }
 })

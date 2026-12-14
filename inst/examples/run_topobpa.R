@@ -1,8 +1,7 @@
 # Run after installing TopoBPA:
 # Rscript run_topobpa.R inputs.rds [iter_sampling] [iter_warmup] [output_dir]
 # inputs.rds contains counts and pathways (one graph/vector or a named list).
-# Use settings = list(cores = 32L) to distribute pathways across 32 workers.
-# Each worker runs four chains sequentially by default.
+# Use settings = list(cores = 32L) to dispatch chains to 32 workers.
 # The previous single-pathway field pathway_graph is also accepted.
 
 library(TopoBPA)
@@ -34,4 +33,5 @@ if (length(args) >= 4L) main_args$output_dir <- args[4L]
 
 result <- do.call(TopoBPA, main_args)
 print(result)
-cat("Activity matrix: ", file.path(result$output_dir, "activity.csv"), "\n", sep = "")
+cat("Results: ", if (is.null(result$output_file)) result$output_dir else result$output_file,
+    "\n", sep = "")

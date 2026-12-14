@@ -28,7 +28,7 @@ test_that("a free PSOCK worker takes the next pathway and results retain input o
   paths <- list(first = x$graph, second = c("A", "B"), third = c("B", "C"))
   out <- tempfile("topobpa-workers-")
   result <- TopoBPA(Matrix::Matrix(x$counts, sparse = TRUE), paths, cores = 2L,
-                    seed = 78L, min_cells_expressed = 2L, output_dir = out,
+                    seed = 78L, min_cells_expressed = 2L, output_dir = out, output_file = NULL,
                     anchor_gene = c(third = "C", first = "A", second = "B"))
   d <- result$diagnostics
   expect_identical(d$pathway_id, names(paths))

@@ -14,6 +14,7 @@ main_fit_fixture <- function(counts, version) {
     max_treedepth_hits = 0, min_ebfmi = 0.5, max_rhat = 1.001,
     min_ess_bulk = 800, stringsAsFactors = FALSE)
   structure(list(activity = activity, gene_weights = weights,
+    parameter_summary = data.frame(variable = "beta[1]", mean = 0.4, rhat = 1.001),
     gene_parameters = data.frame(gene = c("A", "B"), version = version),
     diagnostics = diagnostic,
     settings = list(gene_count = 2L, cell_count = ncol(counts),
@@ -63,6 +64,55 @@ test_that("main routes a mixed KEGG list by original object type", {
   expect_true("pathway_id" %in% names(result$activity_summary))
   expect_setequal(result$activity_summary$pathway_id, c("network", "genes"))
   expect_identical(names(result$pathways), c("network", "genes"))
+})
+
+test_that("one dataset file contains only per-pathway scores and parameter summaries", {
+  x <- preparation_fixture()
+  calls <- mock_main_fit()
+  dest <- file.path(tempfile("topobpa-output-"), "GSE-test.RData")
+  paths <- list(net = x$graph, genes = c("A", "B"))
+  fit <- TopoBPA(x$counts, paths, output_file = dest, cores = 1L)
+  expect_identical(list.files(dirname(dest), all.files = TRUE, no.. = TRUE), basename(dest))
+  expect_identical(fit$output_file, normalizePath(dest, winslash = "/"))
+  env <- new.env(parent = emptyenv())
+  expect_identical(load(dest, envir = env), "results")
+  expect_identical(names(env$results), names(paths))
+  for (id in names(paths)) {
+    item <- env$results[[id]]
+    expect_identical(names(item), c("scores", "summary"))
+    expect_identical(item$scores, fit$activity[id, ])
+    expect_identical(names(item$scores), colnames(x$counts))
+    expect_identical(item$summary, fit$pathways[[id]]$parameter_summary)
+  }
+  for (args in calls$values) {
+    expect_false(args$save_fit)
+    expect_false(args$save_activity_draws)
+    expect_false(args$save_details)
+    expect_false(dir.exists(dirname(args$output_dir)))
+  }
+})
+
+test_that("failed fits clean up scratch and preserve the last complete dataset", {
+  x <- preparation_fixture()
+  out <- tempfile("topobpa-output-")
+  dir.create(out)
+  dest <- file.path(out, "results.RData")
+  results <- list(old = 42)
+  save(results, file = dest)
+  before <- tools::md5sum(dest)
+  work <- NULL
+  testthat::local_mocked_bindings(fit_pathway_activity = function(output_dir, save_activity_draws, ...) {
+    work <<- dirname(output_dir)
+    dir.create(output_dir)
+    file.create(file.path(output_dir, "unfinished.csv"))
+    stop("incomplete chain")
+  }, .package = "TopoBPA")
+  expect_error(TopoBPA(x$counts, x$graph, output_dir = out), "incomplete chain")
+  expect_false(dir.exists(work))
+  expect_identical(tools::md5sum(dest), before)
+  expect_identical(list.files(out, all.files = TRUE, no.. = TRUE), "results.RData")
+  expect_error(TopoBPA(x$counts, x$graph, output_file = "invalid.csv"), "RData")
+  expect_error(TopoBPA(x$counts, x$graph, save_activity_draws = TRUE), "output_file")
 })
 
 test_that("a single graph and single gene set each select one model", {
