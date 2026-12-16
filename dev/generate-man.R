@@ -30,6 +30,7 @@ common <- c(
   version = "Model versions: auto (input type), both, weighted, or unweighted when fitting; optional versions to select when extracting or plotting.",
   output_dir = "Directory for summaries, posterior draws, and chain outputs.",
   output_file = "Dataset file ending in .rds or .RData (case insensitive). An explicit path overrides output_dir. Use NULL for the detailed output directory.",
+  resume = "Reuse completed pathways in output_file. Set FALSE to start a new run. Ignored for detailed output.",
   save_details = "Write pathway files and retain live fits after recovery. Low-level calls still require a directory for CmdStan chain files.",
   chains = "Number of MCMC chains per pathway. Defaults to four.",
   parallel_chains = "Maximum concurrent chains per pathway. Defaults to one, so the chains run sequentially.",
@@ -138,7 +139,9 @@ for (name in names(references)) {
   } else if (name == "TopoBPA") {
     c("\\details{The coordinator computes depth on all genes and compiles each required model before launching parallel workers.",
       "Multiple workers take individual chains in pathway order. Console progress identifies each pathway and chain.",
-      "After all pathways finish, the default output is a single file containing a named list called \\code{results}. Each pathway has \\code{scores} (posterior medians of Z named by cell) and \\code{summary} (parameter summaries with intervals and diagnostics).",
+      "After all chains for a pathway finish and its summaries are recovered, the coordinator updates one dataset file containing the named list \\code{results}. Each pathway has \\code{scores} (posterior medians of Z named by cell) and \\code{summary} (parameter summaries with intervals and diagnostics).",
+      "Rerun the same call to resume. Saved pathways are reused and unfinished pathways start from their first chain. Do not skip a dataset merely because its file exists. Changes to cores and refresh are allowed. Use a new file or \\code{resume = FALSE} to refit all pathways.",
+      "New entries store input checksums, settings, gene weights and diagnostics in an attribute. Older compact files lack these checksums and some metadata. Verify their inputs before reuse. Unavailable sampler diagnostics are reported as missing.",
       "Read an .rds file with \\code{results <- readRDS(path)}. For .RData, \\code{load(path)} restores the object \\code{results}.",
       "Sampling files are temporary. For legacy CSV, RDS and chain files, set \\code{output_file = NULL}. This is also required to explicitly enable save_fit or save_activity_draws.}")
   } else if (name == "smooth_pathway_scores_knn") {

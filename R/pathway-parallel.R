@@ -107,7 +107,8 @@
 
 .pa_chain_job <- function(job, state, i) {
   k <- state$chain[i]
-  p <- job$index
+  # Queue positions can differ from the original indices after resuming.
+  p <- state$pathway[i]
   if (k == 1L) {
     plan <- .pa_chain_plan(.pa_prepare_job(job), state$slots)
     state$inputs[p] <- plan$spec$data
@@ -165,25 +166,55 @@
   invisible(NULL)
 }
 
-# clusterApplyLB normally blocks until a whole job returns. Poll while
-# waiting, then let parallel receive the result and dispatch the next job.
+# A receipt can finish at most one pathway. Let clusterApplyLB dispatch the
+# next chain to the freed worker before recovering this one in the coordinator.
+.pa_finish_ready <- function(progress) {
+  p <- progress$ready
+  if (is.null(p)) return(invisible(NULL))
+  progress$ready <- NULL
+  id <- progress$pathways[p]
+  if (!is.null(progress$state)) {
+    plan <- progress$state$plans[[p]]
+    progress$fitted[[p]] <- tryCatch(
+      .pa_collect_chains(plan, progress$chain_files[, p]),
+      error = function(e) stop('Pathway ', id, ': ', conditionMessage(e), call. = FALSE))
+    progress$state$plans[p] <- list(NULL)
+  }
+  if (!is.null(progress$on_pathway)) progress$on_pathway(id, progress$fitted[[p]])
+  invisible(NULL)
+}
+
+# Track completions even when the user disables console iteration updates.
 #' @importFrom parallel recvOneData
 #' @export
 recvOneData.topobpa_progress_cluster <- function(cl) {
   progress <- attr(cl, 'progress')
-  sockets <- lapply(cl, function(node) node$con)
-  while (!any(socketSelect(sockets, timeout = 0.5))) .pa_chain_updates(progress)
+  .pa_finish_ready(progress)
+  if (!is.null(progress$files)) {
+    sockets <- lapply(cl, function(node) node$con)
+    while (!any(socketSelect(sockets, timeout = 0.5))) .pa_chain_updates(progress)
+  }
   result <- NextMethod()
-  .pa_chain_updates(progress)
   i <- result$value$tag
-  progress$active <- setdiff(progress$active, i)
+  if (!is.null(progress$files)) {
+    .pa_chain_updates(progress)
+    progress$active <- setdiff(progress$active, i)
+  }
   if (isTRUE(result$value$success)) {
     p <- (i - 1L) %/% progress$chains + 1L
+    if (is.null(progress$state)) {
+      progress$fitted[[p]] <- result$value$value
+    } else {
+      progress$chain_files[progress$chain[i], p] <- result$value$value
+    }
     progress$finished[p] <- progress$finished[p] + 1L
-    message('[', progress$ids[i], '] Chain ', progress$chain[i], '/', progress$chains,
-            ' complete. Sampled ', sum(progress$finished), '/', length(progress$ids),
-            ' chains, ', sum(progress$finished == progress$chains), '/',
-            length(progress$finished), ' pathways.')
+    if (progress$finished[p] == progress$chains) progress$ready <- p
+    if (!is.null(progress$files)) {
+      message('[', progress$ids[i], '] Chain ', progress$chain[i], '/', progress$chains,
+              ' complete. Sampled ', sum(progress$finished), '/', length(progress$ids),
+              ' chains, ', sum(progress$finished == progress$chains), '/',
+              length(progress$finished), ' pathways.')
+    }
   }
   result
 }
@@ -228,7 +259,7 @@ recvOneData.topobpa_progress_cluster <- function(cl) {
   recover_activity(model_fit, save_activity_draws = plan$save_draws)
 }
 
-.pa_parallel_pathways <- function(jobs, workers) {
+.pa_parallel_pathways <- function(jobs, workers, cores, on_pathway) {
   args <- jobs[[1L]]$args
   for (flag in intersect(names(args), c('save_fit', 'save_activity_draws'))) {
     if (!isTRUE(args[[flag]]) && !isFALSE(args[[flag]])) stop(flag, ' must be TRUE or FALSE.')
@@ -239,15 +270,13 @@ recvOneData.topobpa_progress_cluster <- function(cl) {
   # represent one indivisible task per job.
   split_chains <- chains > 1L && length(compiled$models) > 0L
   queue <- structure(jobs, class = 'topobpa_job_queue')
+  state <- NULL
   if (split_chains) {
-    # TopoBPA passes a pathway count capped at the number of pathways. For
-    # chain scheduling use its full core budget, even for short panels.
-    budget <- if (identical(sys.function(-1L), TopoBPA)) parent.frame()$cores else
-      workers * args$parallel_chains
-    workers <- min(budget, length(jobs) * chains)
+    workers <- min(cores, length(jobs) * chains)
     state <- new.env(parent = emptyenv())
     state$slots <- workers
     state$chain <- rep(seq_len(chains), times = length(jobs))
+    state$pathway <- rep(seq_along(jobs), each = chains)
     state$plans <- vector('list', length(jobs))
     state$inputs <- character(length(jobs))
     on.exit(unlink(state$inputs[nzchar(state$inputs)]), add = TRUE)
@@ -257,7 +286,7 @@ recvOneData.topobpa_progress_cluster <- function(cl) {
           ' chains) on ', workers, ' workers in pathway order.')
   log_file <- file.path(dirname(jobs[[1L]]$args$output_dir), 'workers.log')
   cl <- parallel::makePSOCKcluster(workers, outfile = log_file)
-  on.exit(if (!is.null(cl)) parallel::stopCluster(cl), add = TRUE)
+  on.exit(parallel::stopCluster(cl), add = TRUE)
   # Bootstrap with base::eval before serializing any TopoBPA namespace
   # functions. This also handles library(..., lib.loc = ...) and load_all().
   pkg_dir <- getNamespaceInfo(asNamespace('TopoBPA'), 'path')
@@ -273,33 +302,28 @@ recvOneData.topobpa_progress_cluster <- function(cl) {
     NULL
   }))
   parallel::clusterCall(cl, .pa_init_models, compiled)
-  if (jobs[[1L]]$args$refresh > 0L) {
-    progress <- new.env(parent = emptyenv())
-    progress$ids <- rep(vapply(jobs, function(job) job$id, character(1L)),
-                        each = if (split_chains) chains else 1L)
-    progress$chains <- if (split_chains) chains else 1L
-    progress$finished <- integer(length(jobs))
-    progress$chain <- if (split_chains) state$chain else rep(1L, length(queue))
+  progress <- new.env(parent = emptyenv())
+  progress$state <- state
+  progress$on_pathway <- on_pathway
+  progress$pathways <- vapply(jobs, function(job) job$id, character(1L))
+  progress$chains <- if (split_chains) chains else 1L
+  progress$chain <- if (split_chains) state$chain else rep(1L, length(queue))
+  progress$finished <- integer(length(jobs))
+  progress$fitted <- vector('list', length(jobs))
+  if (split_chains) progress$chain_files <- matrix(NA_character_, chains, length(jobs))
+  if (args$refresh > 0L) {
+    progress$ids <- rep(progress$pathways, each = progress$chains)
     progress$files <- tempfile(paste0('topobpa-', seq_along(queue), '-'))
     progress$offset <- numeric(length(queue))
     progress$active <- integer()
     on.exit(unlink(progress$files), add = TRUE)
     attr(queue, 'progress') <- progress
-    attr(cl, 'progress') <- progress
-    class(cl) <- c('topobpa_progress_cluster', class(cl))
   }
-  # One job per dispatch, in input order. The next free worker takes the
-  # next job. clusterApplyLB reorders results by job index before returning.
-  results <- parallel::clusterApplyLB(cl, queue, .pa_run_pathway)
-  if (!split_chains) return(results)
-  parallel::stopCluster(cl)
-  cl <- NULL
-  message('Sampling complete. Combining chains and computing pathway diagnostics.')
-  # Results arrive in queue order. Retain chain identity for R-hat and ESS.
-  files <- matrix(unlist(results, use.names = FALSE), nrow = chains)
-  lapply(seq_along(jobs), function(p) {
-    tryCatch(.pa_collect_chains(state$plans[[p]], files[, p]), error = function(e) {
-      stop('Pathway ', jobs[[p]]$id, ': ', conditionMessage(e), call. = FALSE)
-    })
-  })
+  attr(cl, 'progress') <- progress
+  class(cl) <- c('topobpa_progress_cluster', class(cl))
+  # The last receipt has no subsequent wait. Flush it even if another
+  # worker failed and clusterApplyLB reports the error after collecting jobs.
+  tryCatch(parallel::clusterApplyLB(cl, queue, .pa_run_pathway),
+           finally = .pa_finish_ready(progress))
+  progress$fitted
 }

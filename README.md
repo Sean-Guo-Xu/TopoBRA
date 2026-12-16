@@ -94,7 +94,11 @@ head(results[["hsa04630"]]$scores)
 head(results[["hsa04630"]]$summary)
 ```
 
-每次调用处理一个数据集，所有通路完成后只保存一个文件。`results` 按通路命名，每条通路包含带细胞名的 `scores` 向量（Z 的后验中位数）和参数汇总表 `summary`。原始抽样、模型对象和工作日志不保留。多数据集循环时可用 `output_file = file.path("results", paste0(id, ".rds"))`，用 `file.exists()` 跳过已完成的数据集。
+每个数据集只用一个文件。每条通路的全部链完成并汇总成功后，主进程立即更新这个文件。`results` 按通路命名，每条通路有 `scores`（带细胞名的 Z 后验中位数）和 `summary`（参数汇总表）。文件不保留原始抽样、模型对象和工作日志。
+
+**中断后直接重跑原来的调用。** 默认 `resume = TRUE`，已保存的通路会跳过，未保存的通路从头跑。循环处理多个数据集时，每个数据集使用自己的 `output_file = file.path("results", paste0(id, ".rds"))`。请去掉 `if (file.exists(outfile)) next`，因为第一条通路完成后文件就已存在。
+
+续跑时保持输入数据、通路和拟合参数一致，允许调整 `cores` 和 `refresh`。新版会在通路结果的属性中保留输入校验信息、拟合设置、基因权重和采样诊断。旧版文件没有这些信息，复用前请确认来源。需要全部重算时请换一个输出文件，或设置 `resume = FALSE` 覆盖原结果。
 
 文件后缀不区分大小写。`.rds` 用 `readRDS()` 读取，`.RData` 用 `load()` 恢复名为 `results` 的列表。省略 `output_file` 时，默认保存到 `topobpa_results/results.RData`。显式设置 `output_file = NULL` 可恢复旧版的详细目录输出。
 

@@ -28,19 +28,34 @@
   s$lower95 <- quantiles[s$variable, 1L]
   s$median <- quantiles[s$variable, 2L]
   s$upper95 <- quantiles[s$variable, 3L]
-  u <- s[match(u_names, s$variable), , drop = FALSE]
-  z <- s[match(z_names, s$variable), , drop = FALSE]
-  activity <- data.frame(cell_id = prepared$cells, version = version,
+  tables <- .pa_summary_tables(s, prepared$cells, prepared$genes, version)
+  diagnostics <- .pa_summary_diagnostics(s, version, max_treedepth, fit$diagnostic_summary())
+  list(activity = tables$activity, gene_parameters = tables$gene_parameters, parameter_summary = s,
+       diagnostics = diagnostics,
+       activity_draws = if (keep_draws) draws[, c(u_names, z_names), drop = FALSE])
+}
+
+# Both a freshly sampled fit and a resumed fit use the same row mapping.
+.pa_summary_tables <- function(s, cells, genes, version) {
+  rows <- function(name, ids) match(paste0(name, '[', seq_along(ids), ']'), s$variable)
+  u <- s[rows('u', cells), , drop = FALSE]
+  z <- s[rows('Z', cells), , drop = FALSE]
+  activity <- data.frame(cell_id = cells, version = version,
     u_mean = u$mean, u_median = u$median, u_lower = u$lower95, u_upper = u$upper95,
     Z_mean = z$mean, Z_median = z$median, Z_lower = z$lower95, Z_upper = z$upper95,
     rhat_u = u$rhat, ess_bulk_u = u$ess_bulk, stringsAsFactors = FALSE)
-  b <- s[match(beta_names, s$variable), , drop = FALSE]
-  gene_parameters <- data.frame(gene = prepared$genes, version = version,
+  if (is.null(genes)) return(list(activity = activity, gene_parameters = NULL))
+  b <- s[rows('beta', genes), , drop = FALSE]
+  gene_parameters <- data.frame(gene = genes, version = version,
     beta_mean = b$mean, beta_median = b$median, beta_lower = b$lower95, beta_upper = b$upper95,
     beta_rhat = b$rhat, beta_ess_bulk = b$ess_bulk,
-    alpha_mean = s$mean[match(alpha_names, s$variable)],
-    phi_mean = s$mean[match(phi_names, s$variable)], stringsAsFactors = FALSE)
-  ds <- fit$diagnostic_summary()
+    alpha_mean = s$mean[rows('alpha', genes)],
+    phi_mean = s$mean[rows('phi', genes)], stringsAsFactors = FALSE)
+  list(activity = activity, gene_parameters = gene_parameters)
+}
+
+.pa_summary_diagnostics <- function(s, version, max_treedepth, ds) {
+  u <- s[startsWith(s$variable, 'u['), , drop = FALSE]
   core <- s[!grepl('^Z\\[', s$variable), , drop = FALSE]
   safe_max <- function(x) if (all(!is.finite(x))) NA_real_ else max(x[is.finite(x)])
   safe_min <- function(x) if (all(!is.finite(x))) NA_real_ else min(x[is.finite(x)])
@@ -54,9 +69,7 @@
     is.finite(diagnostics$min_ess_bulk) & diagnostics$min_ess_bulk >= 400 &
     is.finite(diagnostics$min_ebfmi) & diagnostics$min_ebfmi > 0.3 &
     diagnostics$divergences == 0 & diagnostics$max_treedepth_hits == 0
-  list(activity = activity, gene_parameters = gene_parameters, parameter_summary = s,
-       diagnostics = diagnostics,
-       activity_draws = if (keep_draws) draws[, c(u_names, z_names), drop = FALSE])
+  diagnostics
 }
 
 #' Recover single-cell activity from fitted posterior samples

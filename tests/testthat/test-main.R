@@ -13,11 +13,18 @@ main_fit_fixture <- function(counts, version) {
   diagnostic <- data.frame(version = version, divergences = 0,
     max_treedepth_hits = 0, min_ebfmi = 0.5, max_rhat = 1.001,
     min_ess_bulk = 800, stringsAsFactors = FALSE)
+  tab <- data.frame(variable = c(paste0("u[", seq_along(cells), "]"),
+    paste0("Z[", seq_along(cells), "]"), "beta[1]", "beta[2]", "alpha[1]", "alpha[2]", "phi[1]", "phi[2]"),
+    mean = c(activity$u_mean, activity$Z_mean, rep(0.4, 6)),
+    median = c(activity$u_median, activity$Z_median, rep(0.4, 6)),
+    lower95 = c(activity$u_lower, activity$Z_lower, rep(0.2, 6)),
+    upper95 = c(activity$u_upper, activity$Z_upper, rep(0.6, 6)),
+    rhat = 1.001, ess_bulk = 800)
   structure(list(activity = activity, gene_weights = weights,
-    parameter_summary = data.frame(variable = "beta[1]", mean = 0.4, rhat = 1.001),
+    parameter_summary = tab,
     gene_parameters = data.frame(gene = c("A", "B"), version = version),
     diagnostics = diagnostic,
-    settings = list(gene_count = 2L, cell_count = ncol(counts),
+    settings = list(gene_count = 2L, cell_count = ncol(counts), genes = weights$gene, cells = cells,
                     anchor_gene = "A", version = version),
     output_dir = tempdir()), class = "topobpa_fit")
 }
@@ -101,7 +108,7 @@ test_that("readRDS returns the same named pathway list as load for each dataset"
   old <- new.env(parent = emptyenv())
   expect_identical(load(file.path(out, "results.RData"), envir = old), "results")
   for (ext in c("rds", "RDS")) {
-    dest <- file.path(out, ext, "sample.v1", paste0("GSE-test.", ext))
+    dest <- file.path(out, if (ext == "rds") "lower" else "upper", "sample.v1", paste0("GSE-test.", ext))
     fit <- TopoBPA(x$counts, paths, cores = 1L, output_file = dest)
     expect_identical(list.files(dirname(dest), all.files = TRUE, no.. = TRUE), basename(dest))
     expect_identical(fit$output_file, normalizePath(dest, winslash = "/"))
@@ -113,6 +120,121 @@ test_that("readRDS returns the same named pathway list as load for each dataset"
     expect_identical(results$genes$summary, fit$pathways$genes$parameter_summary)
   }
   expect_error(TopoBPA(x$counts, paths, output_file = "sample.rds.tmp"), "rds")
+})
+
+test_that("interrupted datasets resume by pathway and keep output in input order", {
+  x <- preparation_fixture()
+  paths <- list(first = x$graph, second = c("A", "B"), third = c("B", "C"))
+  calls <- character()
+  fail <- TRUE
+  testthat::local_mocked_bindings(
+    fit_pathway_activity = function(pathway_graph, counts, version, ...) {
+      id <- if (version == "weighted") "first" else if (pathway_graph[1] == "A") "second" else "third"
+      calls <<- c(calls, id)
+      if (fail && id == "second") stop("interrupted")
+      main_fit_fixture(counts, version)
+    }, .package = "TopoBPA")
+  for (ext in c(".rds", ".RData")) {
+    dest <- tempfile(fileext = ext)
+    run <- function(...) TopoBPA(x$counts, paths, output_file = dest, cores = 1L, ...)
+    saved <- function() {
+      if (ext == ".rds") return(readRDS(dest))
+      env <- new.env(parent = emptyenv())
+      load(dest, envir = env)
+      env$results
+    }
+    fail <- TRUE
+    calls <- character()
+    expect_error(run(), "interrupted")
+    expect_identical(names(saved()), "first")
+    first <- saved()$first
+    fail <- FALSE
+    calls <- character()
+    completed <- run(refresh = 0)
+    expect_identical(calls, c("second", "third"))
+    expect_identical(names(saved()), names(paths))
+    expect_identical(saved()$first, first)
+    expect_identical(completed$activity["first", ], first$scores)
+    calls <- character()
+    before <- tools::md5sum(dest)
+    cached <- run()
+    expect_length(calls, 0L)
+    expect_identical(cached$activity, completed$activity)
+    expect_identical(cached$activity_summary, completed$activity_summary)
+    expect_identical(cached$diagnostics, completed$diagnostics)
+    expect_error(run(seed = 44L), "incompatible")
+    expect_identical(tools::md5sum(dest), before)
+    run(resume = FALSE)
+    expect_identical(calls, names(paths))
+  }
+})
+
+test_that("a parallel pathway is published before a slower chain fails with refresh off", {
+  x <- preparation_fixture()
+  dest <- tempfile(fileext = ".rds")
+  paths <- list(slow = c("A", "B"), fast = c("B", "C"))
+  worker <- function(job) {
+    if (job$id == "slow" && job$chain == 1L) {
+      deadline <- Sys.time() + 20
+      while (!file.exists(job$args$dest) && Sys.time() < deadline) Sys.sleep(0.05)
+      stopifnot(identical(names(readRDS(job$args$dest)), "fast"))
+      stop("slow chain interrupted")
+    }
+    paste0(job$id, "-", job$chain)
+  }
+  init <- function(compiled) NULL
+  environment(worker) <- environment(init) <- baseenv()
+  testthat::local_mocked_bindings(
+    .pa_compile_pathways = function(jobs) list(models = list(unweighted = TRUE)),
+    .pa_init_models = init, .pa_run_pathway = worker,
+    .pa_chain_plan = function(job, slots) {
+      list(id = job$id, spec = list(data = tempfile(), init = list(1, 2), dest = dest))
+    },
+    .pa_collect_chains = function(plan, files) {
+      stopifnot(identical(files, paste0(plan$id, "-", 1:2)))
+      main_fit_fixture(x$counts, "unweighted")
+    }, .package = "TopoBPA")
+  expect_error(TopoBPA(x$counts, paths, chains = 2L, cores = 2L, min_cells_expressed = 2L,
+                       refresh = 0L, output_file = dest), "slow chain interrupted")
+  expect_identical(names(readRDS(dest)), "fast")
+  previous <- readRDS(dest)$fast
+  calls <- character()
+  testthat::local_mocked_bindings(.pa_run_pathway = function(job) {
+    calls <<- c(calls, job$id)
+    main_fit_fixture(job$args$counts, job$args$version)
+  }, .package = "TopoBPA")
+  result <- TopoBPA(x$counts, paths, chains = 2L, cores = 1L, min_cells_expressed = 2L,
+                    refresh = 50L, output_file = dest)
+  expect_identical(calls, "slow")
+  expect_identical(rownames(result$activity), names(paths))
+  expect_identical(names(readRDS(dest)), names(paths))
+  expect_identical(readRDS(dest)$fast, previous)
+})
+
+test_that("resume protects incompatible files and reads older compact scores", {
+  x <- preparation_fixture()
+  calls <- mock_main_fit()
+  dest <- tempfile(fileext = ".rds")
+  paths <- list(a = c("A", "B"))
+  original <- TopoBPA(x$counts, paths, output_file = dest)
+  saved <- readRDS(dest)
+  changed <- x$counts
+  changed[1, 1] <- changed[1, 1] + 1
+  expect_error(TopoBPA(changed, paths, output_file = dest), "incompatible")
+  expect_error(TopoBPA(x$counts, list(a = c("A", "C")), output_file = dest), "incompatible")
+  expect_error(TopoBPA(x$counts, list(b = c("A", "B")), output_file = dest), "unrelated")
+  expect_identical(readRDS(dest), saved)
+  attr(saved$a, "topobpa") <- NULL
+  saveRDS(saved, dest)
+  expect_warning(old <- TopoBPA(x$counts, paths, output_file = dest), "Older results")
+  expect_identical(old$activity, original$activity)
+  expect_true(is.na(old$diagnostics$divergences))
+  expect_length(calls$values, 1L)
+  saved$a$scores <- rev(saved$a$scores)
+  saveRDS(saved, dest)
+  expect_error(suppressWarnings(TopoBPA(x$counts, paths, output_file = dest)), "incompatible")
+  expect_identical(readRDS(dest), saved)
+  expect_error(TopoBPA(x$counts, paths, output_file = dest, resume = NA), "resume")
 })
 
 test_that("failed fits clean up scratch and preserve the last complete dataset", {
@@ -130,13 +252,13 @@ test_that("failed fits clean up scratch and preserve the last complete dataset",
     file.create(file.path(output_dir, "unfinished.csv"))
     stop("incomplete chain")
   }, .package = "TopoBPA")
-  expect_error(TopoBPA(x$counts, x$graph, output_dir = out), "incomplete chain")
+  expect_error(TopoBPA(x$counts, x$graph, output_dir = out, resume = FALSE), "incomplete chain")
   expect_false(dir.exists(work))
   expect_identical(tools::md5sum(dest), before)
   expect_identical(list.files(out, all.files = TRUE, no.. = TRUE), "results.RData")
   rds <- file.path(out, "previous.rds")
   saveRDS(results, rds)
-  expect_error(TopoBPA(x$counts, x$graph, output_file = rds), "incomplete chain")
+  expect_error(TopoBPA(x$counts, x$graph, output_file = rds, resume = FALSE), "incomplete chain")
   expect_identical(readRDS(rds), results)
   expect_false(dir.exists(work))
   expect_error(TopoBPA(x$counts, x$graph, output_file = "invalid.csv"), "RData")
@@ -215,7 +337,7 @@ test_that("default and explicit budgets are divided across chains and pathways",
   x <- preparation_fixture()
   seen <- NULL
   testthat::local_mocked_bindings(
-    .pa_parallel_pathways = function(jobs, workers) {
+    .pa_parallel_pathways = function(jobs, workers, cores, on_pathway) {
       seen <<- workers
       lapply(jobs, function(job) main_fit_fixture(job$args$counts, job$args$version))
     }, .package = "TopoBPA")

@@ -13,6 +13,7 @@ License: MIT + file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.1.0)
 Imports:
+    digest,
     graphics,
     igraph,
     KEGGREST,

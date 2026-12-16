@@ -17,6 +17,8 @@
 #' @param output_file Path to a single .rds or .RData dataset file. Read .rds
 #'   with readRDS() or load .RData to obtain the named list results. A supplied
 #'   path overrides output_dir. Set to NULL for the legacy detailed directory.
+#' @param resume Reuse completed pathways from output_file (default TRUE).
+#'   Set FALSE to start a new run. Detailed output is unaffected.
 #' @param batch Optional technical batch labels, one per cell.
 #' @param size_factors Optional positive sequencing-depth factors, one per cell.
 #' @param anchor_gene A common sign-anchor gene or a named vector with one anchor
@@ -44,7 +46,8 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
                     output_dir = 'topobpa_results', batch = NULL,
                     size_factors = NULL, anchor_gene = NULL, lambda = 0.5,
                     min_cells_expressed = 5L, seed = 20261204L, cores = 4L,
-                    refresh = 100L, output_file = file.path(output_dir, 'results.RData'), ...) {
+                    refresh = 100L, output_file = file.path(output_dir, 'results.RData'),
+                    resume = TRUE, ...) {
   .pa_need('Matrix')
   for (arg in c('iter_sampling', 'iter_warmup', 'chains', 'parallel_chains', 'seed', 'cores', 'refresh')) {
     value <- get(arg)
@@ -106,6 +109,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
   unknown <- setdiff(names(extra), names(formals(fit_pathway_activity)))
   if (length(unknown)) stop('Unknown fitting arguments: ', paste(unknown, collapse = ', '), call. = FALSE)
   compact <- !is.null(output_file)
+  if (!isTRUE(resume) && !isFALSE(resume)) stop('resume must be TRUE or FALSE.')
   if (compact) {
     if (!is.character(output_file) || length(output_file) != 1L || is.na(output_file) ||
         dir.exists(output_file)) {
@@ -138,7 +142,6 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
     if (!dir.create(work_dir)) stop('Could not create a temporary sampling directory.')
     on.exit(unlink(work_dir, recursive = TRUE, expand = FALSE), add = TRUE)
   }
-  workers <- min(length(pathways), cores %/% parallel_chains)
   jobs <- lapply(seq_along(pathways), function(i) {
     id <- ids[i]
     version <- if (inherits(pathways[[i]], 'igraph')) 'weighted' else 'unweighted'
@@ -151,26 +154,35 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
       iter_warmup = iter_warmup, iter_sampling = iter_sampling), extra)
     list(id = id, index = i, total = length(pathways), args = fit_args)
   })
-  fitted <- if (workers == 1L) {
-    lapply(jobs, .pa_run_pathway)
-  } else {
-    .pa_parallel_pathways(jobs, workers)
+  fitted <- stats::setNames(vector('list', length(ids)), ids)
+  on_pathway <- NULL
+  pending <- ids
+  if (compact) {
+    checkpoint <- .pa_checkpoint(jobs, ids, output_file, output_format, resume)
+    on_pathway <- checkpoint$save
+    restored <- checkpoint$restored
+    if (length(restored)) {
+      fitted[names(restored)] <- restored
+      pending <- setdiff(ids, names(restored))
+      jobs <- jobs[ids %in% pending]
+      message('Restored ', length(restored), '/', length(ids), ' pathways from ', output_file)
+    }
   }
-  names(fitted) <- ids
-  activity <- do.call(rbind, lapply(fitted, function(x) {
-    # Assemble the already recovered values directly. Optional helpers in
-    # results.R are called only when users explicitly inspect results.
-    table <- x$activity
-    if (!is.data.frame(table) || !all(c('cell_id', 'version', 'Z_median') %in% names(table)) ||
-        length(unique(table$version)) != 1L) {
-      stop('Automatic routing must produce exactly one recovered model per pathway.')
+  # A multi-pathway run may have just one unfinished pathway. Keep its
+  # chains on the same scheduler as the original run.
+  workers <- min(length(jobs), cores %/% parallel_chains)
+  if (length(jobs)) {
+    fitted[pending] <- if (length(ids) == 1L || cores %/% parallel_chains == 1L) {
+      lapply(jobs, function(job) {
+        fit <- .pa_run_pathway(job)
+        if (!is.null(on_pathway)) on_pathway(job$id, fit)
+        fit
+      })
+    } else {
+      .pa_parallel_pathways(jobs, workers, cores, on_pathway)
     }
-    if (anyDuplicated(table$cell_id) || !setequal(table$cell_id, colnames(counts))) {
-      stop('Recovered cell IDs do not match the expression matrix.')
-    }
-    matrix(table$Z_median[match(colnames(counts), table$cell_id)], nrow = 1L,
-           dimnames = list(NULL, colnames(counts)))
-  }))
+  }
+  activity <- do.call(rbind, lapply(fitted, .pa_scores, cells = colnames(counts)))
   rownames(activity) <- ids
   names(dimnames(activity)) <- c('pathway_id', 'cell_id')
   summaries <- do.call(rbind, lapply(seq_along(fitted), function(i) {
@@ -186,27 +198,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
       iter_warmup = iter_warmup, chains = chains, parallel_chains = parallel_chains,
       cores = cores, pathway_workers = workers, seed = seed, model_selection = 'input type'),
     output_dir = output_dir, output_file = output_file), class = c('topobpa_collection', 'list'))
-  if (compact) {
-    results <- lapply(ids, function(id) {
-      tab <- fitted[[id]]$parameter_summary
-      if (!is.data.frame(tab) || !nrow(tab)) stop('Missing parameter summary for ', id, '.')
-      list(scores = stats::setNames(as.numeric(activity[id, ]), colnames(activity)),
-           summary = tab)
-    })
-    names(results) <- ids
-    # Publish only a completely written dataset. A failed fit or interrupted
-    # save must not leave a partial file that a restart would skip.
-    staged <- tempfile('.topobpa-', tmpdir = output_dir)
-    on.exit(unlink(staged, expand = FALSE), add = TRUE)
-    if (output_format == 'rds') {
-      saveRDS(results, file = staged)
-    } else {
-      save(results, file = staged)
-    }
-    if (!file.rename(staged, output_file)) stop('Could not publish ', output_file, '.')
-    message('Saved ', length(results), ' pathways to ', output_file)
-    return(result)
-  }
+  if (compact) return(result)
   utils::write.csv(activity, file.path(output_dir, 'activity.csv'), row.names = TRUE)
   utils::write.csv(summaries, file.path(output_dir, 'activity_summary.csv'), row.names = FALSE)
   utils::write.csv(diagnostics, file.path(output_dir, 'diagnostics.csv'), row.names = FALSE)

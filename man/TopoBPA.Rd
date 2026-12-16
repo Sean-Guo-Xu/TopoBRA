@@ -6,7 +6,8 @@
 TopoBPA(counts, pathways, iter_sampling = 500L, iter_warmup = 500L, chains = 4L,
     parallel_chains = 1L, output_dir = "topobpa_results", batch = NULL, size_factors = NULL,
     anchor_gene = NULL, lambda = 0.5, min_cells_expressed = 5L, seed = 20261204L, cores = 4L,
-    refresh = 100L, output_file = file.path(output_dir, "results.RData"), ...)
+    refresh = 100L, output_file = file.path(output_dir, "results.RData"), resume = TRUE,
+    ...)
 
 }
 \arguments{
@@ -26,12 +27,15 @@ TopoBPA(counts, pathways, iter_sampling = 500L, iter_warmup = 500L, chains = 4L,
   \item{cores}{Total concurrent sampling budget. Defaults to four.}
   \item{refresh}{Iteration interval for each chain's console updates. Set to zero to suppress iteration updates.}
   \item{output_file}{Dataset file ending in .rds or .RData (case insensitive). An explicit path overrides output_dir. Use NULL for the detailed output directory.}
+  \item{resume}{Reuse completed pathways in output_file. Set FALSE to start a new run. Ignored for detailed output.}
   \item{...}{Additional named arguments to \code{\link{fit_pathway_activity}}.}
 }
 \value{A topobpa_collection with activity, activity_summary, pathways, gene weights, diagnostics, settings, output_dir and output_file. By default the collection contains summaries without raw fits.}
 \details{The coordinator computes depth on all genes and compiles each required model before launching parallel workers.
 Multiple workers take individual chains in pathway order. Console progress identifies each pathway and chain.
-After all pathways finish, the default output is a single file containing a named list called \code{results}. Each pathway has \code{scores} (posterior medians of Z named by cell) and \code{summary} (parameter summaries with intervals and diagnostics).
+After all chains for a pathway finish and its summaries are recovered, the coordinator updates one dataset file containing the named list \code{results}. Each pathway has \code{scores} (posterior medians of Z named by cell) and \code{summary} (parameter summaries with intervals and diagnostics).
+Rerun the same call to resume. Saved pathways are reused and unfinished pathways start from their first chain. Do not skip a dataset merely because its file exists. Changes to cores and refresh are allowed. Use a new file or \code{resume = FALSE} to refit all pathways.
+New entries store input checksums, settings, gene weights and diagnostics in an attribute. Older compact files lack these checksums and some metadata. Verify their inputs before reuse. Unavailable sampler diagnostics are reported as missing.
 Read an .rds file with \code{results <- readRDS(path)}. For .RData, \code{load(path)} restores the object \code{results}.
 Sampling files are temporary. For legacy CSV, RDS and chain files, set \code{output_file = NULL}. This is also required to explicitly enable save_fit or save_activity_draws.}
 \seealso{\code{\link{fit_pathway_activity}}, \code{\link{activity_scores}}}
