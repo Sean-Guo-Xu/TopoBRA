@@ -38,6 +38,8 @@ test_that("a free PSOCK worker takes the next pathway and results retain input o
   expect_false(d$pid[1] == d$pid[2])
   expect_identical(d$pid[2], d$pid[3])
   expect_identical(rownames(result$activity), names(paths))
+  expect_identical(result$diagnostics_file, file.path(result$output_dir, "diagnostics.csv"))
+  expect_equal(read.csv(result$diagnostics_file), result$diagnostics)
   expect_equal(unname(result$activity[, 1]), 1:3)
   expect_equal(result$pathways$third$depths, unname(colSums(x$counts)))
   expect_identical(result$pathways$third$directory, "003_third")

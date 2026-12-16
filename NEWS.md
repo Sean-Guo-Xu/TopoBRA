@@ -1,5 +1,6 @@
 # TopoBPA 0.0.0.9000
 
+* Write one row per completed pathway to a companion _diagnostics.csv file. The coordinator updates it after each pathway and rebuilds it from saved results on resume. The returned diagnostics_file gives its path.
 * TopoBPA updates a single .rds or .RData file after each pathway finishes all its chains. Rerunning with the same output_file resumes missing pathways by default. Use resume = FALSE to restart or output_file = NULL to retain the legacy directory of detailed outputs.
 * Display per-pathway CmdStan chain progress in the main R console during parallel fits. Use refresh to adjust the iteration interval or set it to zero to hide iteration updates.
 * Add dynamic pathway scheduling with a default budget of four cores. Each worker runs four chains sequentially by default. Explicit parallel_chains shares the sampling budget. Results preserve input order.

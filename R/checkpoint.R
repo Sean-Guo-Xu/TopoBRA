@@ -1,4 +1,4 @@
-# Only the coordinator owns the dataset file. No worker receives this closure.
+# Only the coordinator writes the dataset and its diagnostics report.
 .pa_scores <- function(fit, cells) {
   tab <- fit$activity
   if (!is.data.frame(tab) || !all(c('cell_id', 'version', 'Z_median') %in% names(tab)) ||
@@ -18,12 +18,35 @@
   # successfully published set of pathways readable.
   staged <- tempfile('.topobpa-', tmpdir = dirname(path))
   on.exit(unlink(staged, expand = FALSE), add = TRUE)
-  if (format == 'rds') {
+  if (format == 'csv') {
+    utils::write.csv(results, staged, row.names = FALSE, fileEncoding = 'UTF-8')
+  } else if (format == 'rds') {
     saveRDS(results, staged, compress = FALSE)
   } else {
     save(results, file = staged, compress = FALSE)
   }
   if (!file.rename(staged, path)) stop('Could not publish ', path, '.')
+}
+
+.pa_diagnostics_table <- function(rows) {
+  # Keep input order even when a later pathway finishes first.
+  rows <- rows[!vapply(rows, is.null, logical(1L))]
+  if (!length(rows) || !all(vapply(rows, function(x) is.data.frame(x) && nrow(x) == 1L,
+                                   logical(1L)))) {
+    stop('Expected one diagnostic row per completed pathway.')
+  }
+  data.frame(pathway_id = names(rows), do.call(rbind, unname(rows)),
+             row.names = NULL, check.names = FALSE)
+}
+
+.pa_write_diagnostics <- function(rows, path) {
+  report <- .pa_diagnostics_table(rows)
+  # A locked CSV must not interrupt sampling. The next update or resume
+  # rebuilds the whole report from the completed pathways.
+  tryCatch(.pa_publish(report, path, 'csv'), error = function(e) {
+    warning('Could not update diagnostics file ', path, ': ', conditionMessage(e),
+            call. = FALSE)
+  })
 }
 
 .pa_read_checkpoint <- function(path, format, ids) {

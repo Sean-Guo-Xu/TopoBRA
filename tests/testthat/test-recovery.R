@@ -205,7 +205,12 @@ test_that("all four workflow scripts compose with automatic graph and gene-set r
   expected_upper <- unname(apply(z, 2L, stats::quantile, probs = 0.975))
   expect_equal(long$lower95, rep(expected_lower, 2L))
   expect_equal(long$upper95, rep(expected_upper, 2L))
-  expect_identical(list.files(output_dir, all.files = TRUE, no.. = TRUE), "results.RData")
+  expect_setequal(list.files(output_dir, all.files = TRUE, no.. = TRUE),
+                  c("results.RData", "results_diagnostics.csv"))
+  report <- read.csv(result$diagnostics_file)
+  expect_equal(report, result$diagnostics)
+  expect_true(all(c("pathway_id", "max_rhat", "min_ess_bulk", "divergences",
+                    "max_treedepth_hits", "min_ebfmi", "strict_diagnostic_pass") %in% names(report)))
   saved <- new.env(parent = emptyenv())
   expect_identical(load(file.path(output_dir, "results.RData"), envir = saved), "results")
   for (id in names(result$pathways)) {

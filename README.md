@@ -84,6 +84,7 @@ R 控制台会显示拟合进度。`refresh = 50` 表示每条链约每 50 次�
 result$activity                  # 通路 × 细胞；正值活性 Z 的后验中位数
 result$activity_summary          # 每个细胞的活性与后验区间
 result$output_file               # 本次保存的文件路径
+result$diagnostics_file          # 同目录下的收敛诊断 CSV
 fit_diagnostics(result)          # 收敛与采样诊断
 activity_scores(result, scale = "u")  # log 活性及区间
 
@@ -92,15 +93,24 @@ results <- readRDS("results/GSE132465.rds")
 names(results)
 head(results[["hsa04630"]]$scores)
 head(results[["hsa04630"]]$summary)
+
+# 运行中也可以查看已完成的通路
+report <- read.csv("results/GSE132465_diagnostics.csv")
+report[!report$strict_diagnostic_pass %in% TRUE, ]
 ```
 
-每个数据集只用一个文件。每条通路的全部链完成并汇总成功后，主进程立即更新这个文件。`results` 按通路命名，每条通路有 `scores`（带细胞名的 Z 后验中位数）和 `summary`（参数汇总表）。文件不保留原始抽样、模型对象和工作日志。
+每条通路的全部链完成并汇总成功后，主进程会更新两个文件。
+
+- `GSE132465.rds` 按通路保存 `scores`（带细胞名的 Z 后验中位数）和 `summary`（参数汇总表），不保留原始抽样、模型对象和工作日志。
+- `GSE132465_diagnostics.csv` 每条已完成的通路占一行，按输入顺序排列。包括通路名、模型、最大 R-hat、最小 bulk ESS、发散次数、达到最大树深的次数、最低 E-BFMI 和 `strict_diagnostic_pass`。未通过诊断的通路也会保存。
+
+续跑会从已保存的结果重建诊断表。已有结果缺少 CSV 时，重新运行相同调用即可补齐，无需重新采样。旧文件里无法恢复的诊断值显示为 `NA`。
 
 **中断后直接重跑原来的调用。** 默认 `resume = TRUE`，已保存的通路会跳过，未保存的通路从头跑。循环处理多个数据集时，每个数据集使用自己的 `output_file = file.path("results", paste0(id, ".rds"))`。请去掉 `if (file.exists(outfile)) next`，因为第一条通路完成后文件就已存在。
 
 续跑时保持输入数据、通路和拟合参数一致，允许调整 `cores` 和 `refresh`。新版会在通路结果的属性中保留输入校验信息、拟合设置、基因权重和采样诊断。旧版文件没有这些信息，复用前请确认来源。需要全部重算时请换一个输出文件，或设置 `resume = FALSE` 覆盖原结果。
 
-文件后缀不区分大小写。`.rds` 用 `readRDS()` 读取，`.RData` 用 `load()` 恢复名为 `results` 的列表。省略 `output_file` 时，默认保存到 `topobpa_results/results.RData`。显式设置 `output_file = NULL` 可恢复旧版的详细目录输出。
+文件后缀不区分大小写。`.rds` 用 `readRDS()` 读取，`.RData` 用 `load()` 恢复名为 `results` 的列表。省略 `output_file` 时，默认在 `topobpa_results/` 下保存 `results.RData` 和 `results_diagnostics.csv`。显式设置 `output_file = NULL` 可恢复旧版的详细目录输出，诊断表名为 `diagnostics.csv`。
 
 先查看 `strict_diagnostic_pass`：未通过时应增加采样并复查 R-hat、ESS、发散等指标。活性是相对转录潜变量，不能直接等同于功能活性或因果效应。
 

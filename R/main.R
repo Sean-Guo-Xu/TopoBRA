@@ -16,7 +16,8 @@
 #' @param output_dir Default directory for results.RData.
 #' @param output_file Path to a single .rds or .RData dataset file. Read .rds
 #'   with readRDS() or load .RData to obtain the named list results. A supplied
-#'   path overrides output_dir. Set to NULL for the legacy detailed directory.
+#'   path overrides output_dir. A matching _diagnostics.csv is updated after
+#'   each completed pathway. Set to NULL for the legacy detailed directory.
 #' @param resume Reuse completed pathways from output_file (default TRUE).
 #'   Set FALSE to start a new run. Detailed output is unaffected.
 #' @param batch Optional technical batch labels, one per cell.
@@ -33,7 +34,8 @@
 #'   version selection cannot be overridden through this entry point.
 #' @return A `topobpa_collection` list with `activity` (pathways by cells,
 #'   posterior medians of positive Z), `activity_summary` (long intervals),
-#'   `pathways` (individual topobpa_fit objects), gene weights and diagnostics.
+#'   `pathways` (individual topobpa_fit objects), gene weights, diagnostics
+#'   and `diagnostics_file` (the path of the pathway-level CSV report).
 #' @export
 #' @examples
 #' \dontrun{
@@ -155,11 +157,11 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
     list(id = id, index = i, total = length(pathways), args = fit_args)
   })
   fitted <- stats::setNames(vector('list', length(ids)), ids)
-  on_pathway <- NULL
+  diagnostics_file <- file.path(output_dir, 'diagnostics.csv')
   pending <- ids
   if (compact) {
     checkpoint <- .pa_checkpoint(jobs, ids, output_file, output_format, resume)
-    on_pathway <- checkpoint$save
+    diagnostics_file <- paste0(tools::file_path_sans_ext(output_file), '_diagnostics.csv')
     restored <- checkpoint$restored
     if (length(restored)) {
       fitted[names(restored)] <- restored
@@ -168,6 +170,14 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
       message('Restored ', length(restored), '/', length(ids), ' pathways from ', output_file)
     }
   }
+  # Recreate a missing or stale report even when all pathways were restored.
+  diagnostic_rows <- lapply(fitted, `[[`, 'diagnostics')
+  if (length(pending) < length(ids)) .pa_write_diagnostics(diagnostic_rows, diagnostics_file)
+  on_pathway <- function(id, fit) {
+    if (compact) checkpoint$save(id, fit)
+    diagnostic_rows[[id]] <<- fit$diagnostics
+    .pa_write_diagnostics(diagnostic_rows, diagnostics_file)
+  }
   # A multi-pathway run may have just one unfinished pathway. Keep its
   # chains on the same scheduler as the original run.
   workers <- min(length(jobs), cores %/% parallel_chains)
@@ -175,7 +185,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
     fitted[pending] <- if (length(ids) == 1L || cores %/% parallel_chains == 1L) {
       lapply(jobs, function(job) {
         fit <- .pa_run_pathway(job)
-        if (!is.null(on_pathway)) on_pathway(job$id, fit)
+        on_pathway(job$id, fit)
         fit
       })
     } else {
@@ -188,20 +198,18 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
   summaries <- do.call(rbind, lapply(seq_along(fitted), function(i) {
     data.frame(pathway_id = ids[i], fitted[[i]]$activity, row.names = NULL, check.names = FALSE)
   }))
-  diagnostics <- do.call(rbind, lapply(seq_along(fitted), function(i) {
-    data.frame(pathway_id = ids[i], fitted[[i]]$diagnostics, row.names = NULL, check.names = FALSE)
-  }))
-  rownames(summaries) <- rownames(diagnostics) <- NULL
+  diagnostics <- .pa_diagnostics_table(lapply(fitted, `[[`, 'diagnostics'))
+  rownames(summaries) <- NULL
   result <- structure(list(activity = activity, activity_summary = summaries,
     pathways = fitted, gene_weights = lapply(fitted, `[[`, 'gene_weights'),
     diagnostics = diagnostics, settings = list(iter_sampling = iter_sampling,
       iter_warmup = iter_warmup, chains = chains, parallel_chains = parallel_chains,
       cores = cores, pathway_workers = workers, seed = seed, model_selection = 'input type'),
-    output_dir = output_dir, output_file = output_file), class = c('topobpa_collection', 'list'))
+    output_dir = output_dir, output_file = output_file, diagnostics_file = diagnostics_file),
+    class = c('topobpa_collection', 'list'))
   if (compact) return(result)
   utils::write.csv(activity, file.path(output_dir, 'activity.csv'), row.names = TRUE)
   utils::write.csv(summaries, file.path(output_dir, 'activity_summary.csv'), row.names = FALSE)
-  utils::write.csv(diagnostics, file.path(output_dir, 'diagnostics.csv'), row.names = FALSE)
   saved <- result
   saved$pathways <- lapply(saved$pathways, function(x) {x$fits <- NULL; x})
   saveRDS(saved, file.path(output_dir, 'result.rds'))

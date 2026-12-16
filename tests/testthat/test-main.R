@@ -12,7 +12,8 @@ main_fit_fixture <- function(counts, version) {
                         weight_unweighted = 1, stringsAsFactors = FALSE)
   diagnostic <- data.frame(version = version, divergences = 0,
     max_treedepth_hits = 0, min_ebfmi = 0.5, max_rhat = 1.001,
-    min_ess_bulk = 800, stringsAsFactors = FALSE)
+    min_ess_bulk = 800, max_rhat_u = 1.001, min_ess_bulk_u = 800,
+    max_treedepth_setting = 12, strict_diagnostic_pass = TRUE, stringsAsFactors = FALSE)
   tab <- data.frame(variable = c(paste0("u[", seq_along(cells), "]"),
     paste0("Z[", seq_along(cells), "]"), "beta[1]", "beta[2]", "alpha[1]", "alpha[2]", "phi[1]", "phi[2]"),
     mean = c(activity$u_mean, activity$Z_mean, rep(0.4, 6)),
@@ -79,7 +80,10 @@ test_that("one dataset file contains only per-pathway scores and parameter summa
   dest <- file.path(tempfile("topobpa-output-"), "GSE-test.RData")
   paths <- list(net = x$graph, genes = c("A", "B"))
   fit <- TopoBPA(x$counts, paths, output_file = dest, cores = 1L)
-  expect_identical(list.files(dirname(dest), all.files = TRUE, no.. = TRUE), basename(dest))
+  expect_setequal(list.files(dirname(dest), all.files = TRUE, no.. = TRUE),
+                  c(basename(dest), "GSE-test_diagnostics.csv"))
+  expect_identical(fit$diagnostics_file, file.path(fit$output_dir, "GSE-test_diagnostics.csv"))
+  expect_equal(read.csv(fit$diagnostics_file), fit$diagnostics)
   expect_identical(fit$output_file, normalizePath(dest, winslash = "/"))
   env <- new.env(parent = emptyenv())
   expect_identical(load(dest, envir = env), "results")
@@ -110,7 +114,9 @@ test_that("readRDS returns the same named pathway list as load for each dataset"
   for (ext in c("rds", "RDS")) {
     dest <- file.path(out, if (ext == "rds") "lower" else "upper", "sample.v1", paste0("GSE-test.", ext))
     fit <- TopoBPA(x$counts, paths, cores = 1L, output_file = dest)
-    expect_identical(list.files(dirname(dest), all.files = TRUE, no.. = TRUE), basename(dest))
+    expect_setequal(list.files(dirname(dest), all.files = TRUE, no.. = TRUE),
+                    c(basename(dest), "GSE-test_diagnostics.csv"))
+    expect_equal(read.csv(fit$diagnostics_file), fit$diagnostics)
     expect_identical(fit$output_file, normalizePath(dest, winslash = "/"))
     results <- readRDS(dest)
     expect_identical(results, old$results)
@@ -136,6 +142,7 @@ test_that("interrupted datasets resume by pathway and keep output in input order
     }, .package = "TopoBPA")
   for (ext in c(".rds", ".RData")) {
     dest <- tempfile(fileext = ext)
+    csv <- paste0(tools::file_path_sans_ext(dest), "_diagnostics.csv")
     run <- function(...) TopoBPA(x$counts, paths, output_file = dest, cores = 1L, ...)
     saved <- function() {
       if (ext == ".rds") return(readRDS(dest))
@@ -147,26 +154,58 @@ test_that("interrupted datasets resume by pathway and keep output in input order
     calls <- character()
     expect_error(run(), "interrupted")
     expect_identical(names(saved()), "first")
+    expect_identical(read.csv(csv)$pathway_id, "first")
     first <- saved()$first
     fail <- FALSE
     calls <- character()
     completed <- run(refresh = 0)
     expect_identical(calls, c("second", "third"))
+    expect_identical(read.csv(csv)$pathway_id, names(paths))
+    expect_equal(read.csv(csv), completed$diagnostics)
     expect_identical(names(saved()), names(paths))
     expect_identical(saved()$first, first)
     expect_identical(completed$activity["first", ], first$scores)
     calls <- character()
     before <- tools::md5sum(dest)
+    unlink(csv)
     cached <- run()
+    expect_length(calls, 0L)
+    expect_equal(read.csv(csv), completed$diagnostics)
+    writeLines(c("pathway_id", "stale", "stale"), csv)
+    run()
+    expect_equal(read.csv(csv), completed$diagnostics)
     expect_length(calls, 0L)
     expect_identical(cached$activity, completed$activity)
     expect_identical(cached$activity_summary, completed$activity_summary)
     expect_identical(cached$diagnostics, completed$diagnostics)
     expect_error(run(seed = 44L), "incompatible")
     expect_identical(tools::md5sum(dest), before)
+    fail <- TRUE
+    expect_error(run(resume = FALSE), "interrupted")
+    expect_identical(read.csv(csv)$pathway_id, "first")
+    fail <- FALSE
+    calls <- character()
     run(resume = FALSE)
     expect_identical(calls, names(paths))
+    expect_identical(read.csv(csv)$pathway_id, names(paths))
   }
+})
+
+test_that("a failed CSV update preserves scores and the next update restores all rows", {
+  x <- preparation_fixture()
+  calls <- mock_main_fit()
+  dest <- file.path(tempfile("topobpa-report-"), "sample.v1.rds")
+  paths <- list("first, pathway" = x$graph, second = c("A", "B"))
+  publish <- get(".pa_publish", asNamespace("TopoBPA"))
+  testthat::local_mocked_bindings(.pa_publish = function(results, path, format) {
+    if (format == "csv" && nrow(results) == 1L) stop("CSV locked")
+    publish(results, path, format)
+  }, .package = "TopoBPA")
+  expect_warning(fit <- TopoBPA(x$counts, paths, cores = 1L, output_file = dest), "CSV locked")
+  expect_length(calls$values, 2L)
+  expect_identical(names(readRDS(dest)), names(paths))
+  expect_identical(basename(fit$diagnostics_file), "sample.v1_diagnostics.csv")
+  expect_equal(read.csv(fit$diagnostics_file), fit$diagnostics)
 })
 
 test_that("a parallel pathway is published before a slower chain fails with refresh off", {
@@ -176,7 +215,9 @@ test_that("a parallel pathway is published before a slower chain fails with refr
   worker <- function(job) {
     if (job$id == "slow" && job$chain == 1L) {
       deadline <- Sys.time() + 20
-      while (!file.exists(job$args$dest) && Sys.time() < deadline) Sys.sleep(0.05)
+      csv <- paste0(tools::file_path_sans_ext(job$args$dest), "_diagnostics.csv")
+      while (!file.exists(csv) && Sys.time() < deadline) Sys.sleep(0.05)
+      stopifnot(identical(utils::read.csv(csv)$pathway_id, "fast"))
       stopifnot(identical(names(readRDS(job$args$dest)), "fast"))
       stop("slow chain interrupted")
     }
@@ -197,6 +238,8 @@ test_that("a parallel pathway is published before a slower chain fails with refr
   expect_error(TopoBPA(x$counts, paths, chains = 2L, cores = 2L, min_cells_expressed = 2L,
                        refresh = 0L, output_file = dest), "slow chain interrupted")
   expect_identical(names(readRDS(dest)), "fast")
+  csv <- paste0(tools::file_path_sans_ext(dest), "_diagnostics.csv")
+  expect_identical(read.csv(csv)$pathway_id, "fast")
   previous <- readRDS(dest)$fast
   calls <- character()
   testthat::local_mocked_bindings(.pa_run_pathway = function(job) {
@@ -208,6 +251,8 @@ test_that("a parallel pathway is published before a slower chain fails with refr
   expect_identical(calls, "slow")
   expect_identical(rownames(result$activity), names(paths))
   expect_identical(names(readRDS(dest)), names(paths))
+  expect_identical(read.csv(csv)$pathway_id, names(paths))
+  expect_equal(read.csv(csv), result$diagnostics)
   expect_identical(readRDS(dest)$fast, previous)
 })
 
@@ -229,6 +274,10 @@ test_that("resume protects incompatible files and reads older compact scores", {
   expect_warning(old <- TopoBPA(x$counts, paths, output_file = dest), "Older results")
   expect_identical(old$activity, original$activity)
   expect_true(is.na(old$diagnostics$divergences))
+  report <- read.csv(old$diagnostics_file)
+  expect_true(is.na(report$divergences))
+  expect_true(is.na(report$strict_diagnostic_pass))
+  expect_equal(report$max_rhat, old$diagnostics$max_rhat)
   expect_length(calls$values, 1L)
   saved$a$scores <- rev(saved$a$scores)
   saveRDS(saved, dest)

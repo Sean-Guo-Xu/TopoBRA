@@ -30,9 +30,10 @@ TopoBPA(counts, pathways, iter_sampling = 500L, iter_warmup = 500L, chains = 4L,
   \item{resume}{Reuse completed pathways in output_file. Set FALSE to start a new run. Ignored for detailed output.}
   \item{...}{Additional named arguments to \code{\link{fit_pathway_activity}}.}
 }
-\value{A topobpa_collection with activity, activity_summary, pathways, gene weights, diagnostics, settings, output_dir and output_file. By default the collection contains summaries without raw fits.}
+\value{A topobpa_collection with activity, activity_summary, pathways, gene weights, diagnostics, settings, output_dir, output_file and diagnostics_file. By default the collection contains summaries without raw fits.}
 \details{The coordinator computes depth on all genes and compiles each required model before launching parallel workers.
 Multiple workers take individual chains in pathway order. Console progress identifies each pathway and chain.
+After each completed pathway, the coordinator writes the diagnostics table in input order, one row per completed pathway. For example, \code{sample.rds} and \code{sample.RData} each produce \code{sample_diagnostics.csv}. Resuming rebuilds the report from saved results, including pathways that failed diagnostic criteria. Detailed output uses \code{diagnostics.csv}.
 After all chains for a pathway finish and its summaries are recovered, the coordinator updates one dataset file containing the named list \code{results}. Each pathway has \code{scores} (posterior medians of Z named by cell) and \code{summary} (parameter summaries with intervals and diagnostics).
 Rerun the same call to resume. Saved pathways are reused and unfinished pathways start from their first chain. Do not skip a dataset merely because its file exists. Changes to cores and refresh are allowed. Use a new file or \code{resume = FALSE} to refit all pathways.
 New entries store input checksums, settings, gene weights and diagnostics in an attribute. Older compact files lack these checksums and some metadata. Verify their inputs before reuse. Unavailable sampler diagnostics are reported as missing.
