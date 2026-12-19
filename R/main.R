@@ -19,7 +19,9 @@
 #'   path overrides output_dir. A matching _diagnostics.csv is updated after
 #'   each completed pathway. Set to NULL for the legacy detailed directory.
 #' @param resume Reuse completed pathways from output_file (default TRUE).
-#'   Set FALSE to start a new run. Detailed output is unaffected.
+#'   Set FALSE without rerun to start a new file. Detailed output is unaffected.
+#' @param rerun Refit and replace saved pathways supplied in this call.
+#'   By default, existing pathway IDs are skipped. New IDs are always fitted.
 #' @param batch Optional technical batch labels, one per cell.
 #' @param size_factors Optional positive sequencing-depth factors, one per cell.
 #' @param anchor_gene A common sign-anchor gene or a named vector with one anchor
@@ -49,7 +51,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
                     size_factors = NULL, anchor_gene = NULL, lambda = 0.5,
                     min_cells_expressed = 5L, seed = 20261204L, cores = 4L,
                     refresh = 100L, output_file = file.path(output_dir, 'results.RData'),
-                    resume = TRUE, ...) {
+                    resume = TRUE, rerun = FALSE, ...) {
   .pa_need('Matrix')
   for (arg in c('iter_sampling', 'iter_warmup', 'chains', 'parallel_chains', 'seed', 'cores', 'refresh')) {
     value <- get(arg)
@@ -112,6 +114,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
   if (length(unknown)) stop('Unknown fitting arguments: ', paste(unknown, collapse = ', '), call. = FALSE)
   compact <- !is.null(output_file)
   if (!isTRUE(resume) && !isFALSE(resume)) stop('resume must be TRUE or FALSE.')
+  if (!isTRUE(rerun) && !isFALSE(rerun)) stop('rerun must be TRUE or FALSE.')
   if (compact) {
     if (!is.character(output_file) || length(output_file) != 1L || is.na(output_file) ||
         dir.exists(output_file)) {
@@ -160,7 +163,9 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
   diagnostics_file <- file.path(output_dir, 'diagnostics.csv')
   pending <- ids
   if (compact) {
-    checkpoint <- .pa_checkpoint(jobs, ids, output_file, output_format, resume)
+    # An explicit rerun choice always merges by ID, even with legacy resume = FALSE.
+    merge_existing <- resume || !missing(rerun)
+    checkpoint <- .pa_checkpoint(jobs, ids, output_file, output_format, merge_existing, rerun)
     diagnostics_file <- paste0(tools::file_path_sans_ext(output_file), '_diagnostics.csv')
     restored <- checkpoint$restored
     if (length(restored)) {
@@ -171,7 +176,7 @@ TopoBPA <- function(counts, pathways, iter_sampling = 500L, iter_warmup = 500L,
     }
   }
   # Recreate a missing or stale report even when all pathways were restored.
-  diagnostic_rows <- lapply(fitted, `[[`, 'diagnostics')
+  diagnostic_rows <- if (compact) checkpoint$diagnostics else lapply(fitted, `[[`, 'diagnostics')
   if (length(pending) < length(ids)) .pa_write_diagnostics(diagnostic_rows, diagnostics_file)
   on_pathway <- function(id, fit) {
     if (compact) checkpoint$save(id, fit)

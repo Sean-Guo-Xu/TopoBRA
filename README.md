@@ -106,9 +106,25 @@ report[!report$strict_diagnostic_pass %in% TRUE, ]
 
 续跑会从已保存的结果重建诊断表。已有结果缺少 CSV 时，重新运行相同调用即可补齐，无需重新采样。旧文件里无法恢复的诊断值显示为 `NA`。
 
-**中断后直接重跑原来的调用。** 默认 `resume = TRUE`，已保存的通路会跳过，未保存的通路从头跑。循环处理多个数据集时，每个数据集使用自己的 `output_file = file.path("results", paste0(id, ".rds"))`。请去掉 `if (file.exists(outfile)) next`，因为第一条通路完成后文件就已存在。
+**中断后直接重跑原来的调用。** 默认 `rerun = FALSE`，已保存的通路按 ID 跳过，只计算尚未保存的通路。每个数据集使用自己的 `output_file = file.path("results", paste0(id, ".rds"))`。请去掉 `if (file.exists(outfile)) next`，因为第一条通路完成后文件就已存在。
 
-续跑时保持输入数据、通路和拟合参数一致，允许调整 `cores` 和 `refresh`。新版会在通路结果的属性中保留输入校验信息、拟合设置、基因权重和采样诊断。旧版文件没有这些信息，复用前请确认来源。需要全部重算时请换一个输出文件，或设置 `resume = FALSE` 覆盖原结果。
+**选择通路重跑时，在包外筛选，再用 `rerun = TRUE`。** 保持数据集和输出路径不变。下面的例子根据 CSV 选择未通过诊断的通路，并增加采样次数。请用单方括号保留通路 ID。
+
+```r
+report <- read.csv("results/GSE132465_diagnostics.csv")
+ids <- report$pathway_id[report$strict_diagnostic_pass %in% FALSE]
+if (length(ids)) {
+  fit <- TopoBPA(
+    counts = counts, pathways = pathways[ids],
+    iter_warmup = 1500, iter_sampling = 1500,
+    output_file = "results/GSE132465.rds", rerun = TRUE
+  )
+}
+```
+
+两种模式都会计算新通路。设置 `rerun = TRUE` 后，本次传入的每条通路都会重新拟合全部链，汇总成功后覆盖对应分数、参数汇总和诊断行。中断时尚未更新的通路保留旧结果。返回值只含本次传入的通路，磁盘上的文件保留全部通路。包不读取 CSV 决定重跑范围，也不自动调整迭代次数或随机种子。
+
+原有 `resume = FALSE` 仅在省略 `rerun` 时从头创建整份结果。显式提供 `rerun` 时按通路 ID 合并。旧版文件缺少独立的数据校验信息，复用前请确认来源。
 
 文件后缀不区分大小写。`.rds` 用 `readRDS()` 读取，`.RData` 用 `load()` 恢复名为 `results` 的列表。省略 `output_file` 时，默认在 `topobpa_results/` 下保存 `results.RData` 和 `results_diagnostics.csv`。显式设置 `output_file = NULL` 可恢复旧版的详细目录输出，诊断表名为 `diagnostics.csv`。
 

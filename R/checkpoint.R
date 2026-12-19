@@ -49,7 +49,7 @@
   })
 }
 
-.pa_read_checkpoint <- function(path, format, ids) {
+.pa_read_checkpoint <- function(path, format) {
   results <- if (format == 'rds') {
     readRDS(path)
   } else {
@@ -58,8 +58,8 @@
     env$results
   }
   if (!is.list(results) || is.data.frame(results) || !length(results) ||
-      is.null(names(results)) || anyDuplicated(names(results)) ||
-      !all(names(results) %in% ids)) {
+      is.null(names(results)) || anyNA(names(results)) ||
+      any(!nzchar(trimws(names(results)))) || anyDuplicated(names(results))) {
     stop('Invalid or unrelated pathway results in ', path,
          '. Use another output_file or resume = FALSE to restart.', call. = FALSE)
   }
@@ -72,7 +72,7 @@
   shared <- c('counts', 'size_factors', 'batch')
   data_key <- digest::digest(jobs[[1L]]$args[shared], algo = 'xxhash64')
   skip <- c(shared, 'output_dir', 'parallel_chains', 'refresh', 'cache_dir', 'cmdstan_path')
-  vapply(jobs, function(job) {
+  lapply(jobs, function(job) {
     args <- job$args[setdiff(names(job$args), skip)]
     graph <- args$pathway_graph
     if (inherits(graph, 'igraph')) {
@@ -80,11 +80,14 @@
         igraph::as_edgelist(graph, names = FALSE), igraph::edge_attr(graph, 'weight'),
         igraph::graph_attr(graph, 'gene_mapping'))
     }
-    digest::digest(list(data_key, job$id, args[sort(names(args))]), algo = 'xxhash64')
-  }, character(1L))
+    # Keep the old signature for earlier readers. Check data and pathway
+    # separately so that changing sampler settings never blocks a subset run.
+    list(signature = digest::digest(list(data_key, job$id, args[sort(names(args))]), algo = 'xxhash64'),
+         data_key = data_key, pathway_key = digest::digest(args$pathway_graph, algo = 'xxhash64'))
+  })
 }
 
-.pa_restore_pathway <- function(item, id, cells, signature, version) {
+.pa_restore_pathway <- function(item, id, cells, version) {
   meta <- attr(item, 'topobpa', exact = TRUE)
   invalid <- function() stop('Incomplete or incompatible checkpoint for ', id,
     '. Use the original inputs and settings, another output_file or resume = FALSE.', call. = FALSE)
@@ -92,7 +95,7 @@
       any(!is.finite(item$scores)) || !is.data.frame(item$summary)) invalid()
   s <- item$summary
   if (!all(c('variable', 'mean', 'median', 'lower95', 'upper95', 'rhat', 'ess_bulk') %in% names(s)) ||
-      anyDuplicated(s$variable) || (!is.null(meta) && !identical(meta$signature, signature))) invalid()
+      anyDuplicated(s$variable)) invalid()
   if (is.null(meta)) {
     # Older compact files have scores and summaries, but no sampler metadata.
     meta <- list(settings = list(version = version),
@@ -109,19 +112,40 @@
     parameter_summary = s), class = c('topobpa_fit', 'list'))
 }
 
-.pa_checkpoint <- function(jobs, ids, path, format, resume) {
+.pa_checkpoint <- function(jobs, ids, path, format, resume, rerun) {
   cells <- colnames(jobs[[1L]]$args$counts)
   signatures <- stats::setNames(.pa_signatures(jobs), ids)
-  results <- restored <- list()
-  if (resume && file.exists(path)) {
-    results <- .pa_read_checkpoint(path, format, ids)
+  results <- if (resume && file.exists(path)) .pa_read_checkpoint(path, format) else list()
+  # Reassemble a partial panel in input order. For a subset update, keep
+  # the previous panel in place and append any newly requested pathways.
+  panel <- if (all(names(results) %in% ids)) ids else union(names(results), ids)
+  rows <- stats::setNames(vector('list', length(panel)), panel)
+  restored <- list()
+  if (length(results)) {
     if (any(vapply(results, function(x) is.null(attr(x, 'topobpa', exact = TRUE)), logical(1L)))) {
       warning('Older results lack input checksums, gene metadata and sampler diagnostics. ',
               'Confirm the original inputs and settings or use resume = FALSE.', call. = FALSE)
     }
     for (id in names(results)) {
-      version <- jobs[[match(id, ids)]]$args$version
-      restored[[id]] <- .pa_restore_pathway(results[[id]], id, cells, signatures[[id]], version)
+      item <- results[[id]]
+      meta <- attr(item, 'topobpa', exact = TRUE)
+      i <- match(id, ids)
+      reuse <- !rerun && !is.na(i)
+      if (!is.list(item) || !identical(names(item$scores), cells) ||
+          (!is.null(meta$data_key) && !identical(meta$data_key, signatures[[1L]]$data_key)) ||
+          (reuse && !is.null(meta$pathway_key) &&
+           !identical(meta$pathway_key, signatures[[id]]$pathway_key))) {
+        stop('Incomplete or incompatible checkpoint for ', id, '. Check the dataset and pathway IDs.',
+             call. = FALSE)
+      }
+      if (reuse || is.null(meta$diagnostics)) {
+        version <- if (is.na(i)) NA_character_ else jobs[[i]]$args$version
+        fit <- .pa_restore_pathway(item, id, cells, version)
+        if (reuse) restored[[id]] <- fit
+        rows[[id]] <- fit$diagnostics
+      } else {
+        rows[[id]] <- meta$diagnostics
+      }
     }
   }
   save_pathway <- function(id, fit) {
@@ -132,11 +156,13 @@
     # summary on resume, retaining only metadata that cannot be inferred.
     settings <- fit$settings
     settings['cells'] <- list(NULL)
-    attr(item, 'topobpa') <- list(signature = signatures[[id]], settings = settings,
-      diagnostics = fit$diagnostics, gene_weights = fit$gene_weights)
+    attr(item, 'topobpa') <- c(signatures[[id]], list(settings = settings,
+      diagnostics = fit$diagnostics, gene_weights = fit$gene_weights))
+    replacing <- id %in% names(results)
     results[[id]] <<- item
-    .pa_publish(results[ids[ids %in% names(results)]], path, format)
-    message('[', id, '] Saved ', length(results), '/', length(ids), ' pathways to ', path)
+    .pa_publish(results[panel[panel %in% names(results)]], path, format)
+    message('[', id, '] ', if (replacing) 'Replaced' else 'Saved', ' in ', path,
+            ' (', length(results), '/', length(panel), ' pathways).')
   }
-  list(restored = restored, save = save_pathway)
+  list(restored = restored, diagnostics = rows, save = save_pathway)
 }

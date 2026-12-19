@@ -1,5 +1,6 @@
 # TopoBPA 0.0.0.9000
 
+* TopoBPA now accepts named subsets of pathways. Existing IDs are skipped by default. Set rerun = TRUE to replace the supplied IDs after successful fitting. Other entries remain in both the dataset file and the diagnostics CSV.
 * Write one row per completed pathway to a companion _diagnostics.csv file. The coordinator updates it after each pathway and rebuilds it from saved results on resume. The returned diagnostics_file gives its path.
 * TopoBPA updates a single .rds or .RData file after each pathway finishes all its chains. Rerunning with the same output_file resumes missing pathways by default. Use resume = FALSE to restart or output_file = NULL to retain the legacy directory of detailed outputs.
 * Display per-pathway CmdStan chain progress in the main R console during parallel fits. Use refresh to adjust the iteration interval or set it to zero to hide iteration updates.

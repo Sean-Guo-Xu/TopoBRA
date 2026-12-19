@@ -178,7 +178,9 @@ test_that("interrupted datasets resume by pathway and keep output in input order
     expect_identical(cached$activity, completed$activity)
     expect_identical(cached$activity_summary, completed$activity_summary)
     expect_identical(cached$diagnostics, completed$diagnostics)
-    expect_error(run(seed = 44L), "incompatible")
+    expect_identical(run(seed = 44L, iter_warmup = 1500L, iter_sampling = 1500L)$activity,
+                     completed$activity)
+    expect_length(calls, 0L)
     expect_identical(tools::md5sum(dest), before)
     fail <- TRUE
     expect_error(run(resume = FALSE), "interrupted")
@@ -256,6 +258,86 @@ test_that("a parallel pathway is published before a slower chain fails with refr
   expect_identical(readRDS(dest)$fast, previous)
 })
 
+test_that("rerun replaces only selected pathways and preserves the full dataset on disk", {
+  x <- preparation_fixture()
+  paths <- list(a = x$graph, b = c("A", "B"), c = c("B", "C"))
+  dest <- tempfile(fileext = ".rds")
+  calls <- character()
+  fail <- FALSE
+  testthat::local_mocked_bindings(.pa_run_pathway = function(job) {
+    calls <<- c(calls, job$id)
+    if (fail) stop("replacement failed")
+    fit <- main_fit_fixture(job$args$counts, job$args$version)
+    fit$activity$Z_median <- fit$activity$Z_median + job$args$iter_sampling / 1000
+    z <- startsWith(fit$parameter_summary$variable, "Z[")
+    fit$parameter_summary$median[z] <- fit$activity$Z_median
+    fit$diagnostics$strict_diagnostic_pass <- job$args$iter_sampling == 500L
+    fit
+  }, .package = "TopoBPA")
+  run <- function(ids, ...) TopoBPA(x$counts, paths[ids], output_file = dest, cores = 1L, ...)
+  csv <- run("a")$diagnostics_file
+  run("b")
+  old <- readRDS(dest)
+  expect_identical(names(old), c("a", "b"))
+  calls <- character()
+  fit <- run("b", rerun = TRUE, iter_sampling = 1500L, seed = 123L)
+  updated <- readRDS(dest)
+  expect_identical(calls, "b")
+  expect_identical(rownames(fit$activity), "b")
+  expect_identical(updated$a, old$a)
+  expect_false(identical(updated$b$scores, old$b$scores))
+  expect_false(identical(updated$b$summary, old$b$summary))
+  expect_identical(updated$b$scores, fit$activity["b", ])
+  expect_identical(updated$b$summary, fit$pathways$b$parameter_summary)
+  expect_identical(read.csv(csv)$pathway_id, c("a", "b"))
+  expect_identical(read.csv(csv)$strict_diagnostic_pass, c(TRUE, FALSE))
+
+  calls <- character()
+  subset <- run(c("b", "c"), rerun = FALSE)
+  expect_identical(calls, "c")
+  expect_identical(names(subset$pathways), c("b", "c"))
+  expect_identical(subset$activity["b", ], updated$b$scores)
+  expect_identical(readRDS(dest)[c("a", "b")], updated)
+  expect_identical(names(readRDS(dest)), names(paths))
+  expect_identical(read.csv(csv)$pathway_id, names(paths))
+  expect_identical(read.csv(csv)$strict_diagnostic_pass, c(TRUE, FALSE, TRUE))
+  calls <- character()
+  run("b", resume = FALSE, rerun = FALSE)
+  expect_length(calls, 0L)
+  expect_identical(names(readRDS(dest)), names(paths))
+  fail <- TRUE
+  before <- tools::md5sum(c(dest, csv))
+  expect_error(run("a", rerun = TRUE), "replacement failed")
+  expect_identical(tools::md5sum(c(dest, csv)), before)
+})
+
+test_that("named subsets work with pre-rerun RData and require no CSV input", {
+  x <- preparation_fixture()
+  calls <- mock_main_fit()
+  dest <- tempfile(fileext = ".RData")
+  paths <- list(net = x$graph, genes = c("A", "B"))
+  first <- TopoBPA(x$counts, paths, output_file = dest, cores = 1L)
+  csv <- first$diagnostics_file
+  saved <- new.env(parent = emptyenv())
+  load(dest, envir = saved)
+  results <- lapply(saved$results, function(item) {
+    attr(item, "topobpa")$data_key <- NULL
+    attr(item, "topobpa")$pathway_key <- NULL
+    item
+  })
+  save(results, file = dest)
+  unlink(csv)
+  subset <- TopoBPA(x$counts, paths["net"], output_file = dest, iter_sampling = 1500L,
+                     rerun = TRUE, resume = FALSE)
+  expect_identical(names(subset$pathways), "net")
+  expect_length(calls$values, 3L)
+  load(dest, envir = saved)
+  expect_identical(saved$results$genes, results$genes)
+  expect_identical(read.csv(csv)$pathway_id, names(paths))
+  expect_identical(TopoBPA(x$counts, paths, output_file = dest, seed = 2L)$activity, first$activity)
+  expect_length(calls$values, 3L)
+})
+
 test_that("resume protects incompatible files and reads older compact scores", {
   x <- preparation_fixture()
   calls <- mock_main_fit()
@@ -267,7 +349,7 @@ test_that("resume protects incompatible files and reads older compact scores", {
   changed[1, 1] <- changed[1, 1] + 1
   expect_error(TopoBPA(changed, paths, output_file = dest), "incompatible")
   expect_error(TopoBPA(x$counts, list(a = c("A", "C")), output_file = dest), "incompatible")
-  expect_error(TopoBPA(x$counts, list(b = c("A", "B")), output_file = dest), "unrelated")
+  expect_error(TopoBPA(x$counts, paths, output_file = dest, rerun = NA), "rerun")
   expect_identical(readRDS(dest), saved)
   attr(saved$a, "topobpa") <- NULL
   saveRDS(saved, dest)
